@@ -22,7 +22,7 @@ ingesta:
   etfs_sector: ["XLK", "XLF", "XLE", "XLU", "XLV", "XLP", "XLY", "XLI", "XLRE", "XLB", "XLC"]
   ccl_pares:                 # [local BYMA, ADR, acciones locales por ADR]
     - ["GGAL.BA", "GGAL", 10]
-    - ["YPFD.BA", "YPF", 1]
+    - ["YPFD.BA", "YPF", 10]       # 10 desde el split 10:1 de YPFD.BA (03/08/2026)
     - ["PAMP.BA", "PAM", 25]
 
 screening:
