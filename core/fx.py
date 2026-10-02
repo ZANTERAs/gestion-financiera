@@ -24,7 +24,7 @@ def ccl_implicito(
         tolerancia: desvío relativo máximo respecto de la mediana diaria.
 
     Returns:
-        Serie `ccl` indexada por fecha; sólo fechas con al menos un par aceptado.
+        Serie `ccl` indexada por fecha; sólo fechas con al menos dos pares que coinciden.
     """
     tramos = pd.DataFrame({
         local: precios[local] * ratio / precios[adr]
@@ -34,10 +34,13 @@ def ccl_implicito(
     if tramos.empty:
         raise ValueError("ningún par CCL tiene datos")
     ok = (tramos.div(tramos.median(axis=1), axis=0) - 1).abs() <= tolerancia
-    descartes = (~ok & tramos.notna()).mean()
+    # fracción sobre las fechas en que el par tiene dato (no sobre feriados de otros mercados)
+    descartes = (~ok & tramos.notna()).sum() / tramos.notna().sum()
     for par, frac in descartes[descartes > 0.05].items():
-        log.warning("par CCL %s descartado en %.0f%% de las fechas (¿ratio mal cargado?)", par, frac * 100)
-    ccl = tramos.where(ok).median(axis=1).dropna().rename("ccl")
+        log.warning("par CCL %s descartado en %.0f%% de sus fechas (¿ratio mal cargado?)", par, frac * 100)
+    # Con 1 par o 2 que no coinciden no hay forma de saber cuál está roto:
+    # el día sólo vale si al menos 2 pares coinciden; si no, queda NaN.
+    ccl = tramos.where(ok).median(axis=1).where(ok.sum(axis=1) >= 2).dropna().rename("ccl")
     return schemas.CCL.validate(ccl)
 
 

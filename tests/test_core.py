@@ -65,9 +65,23 @@ def test_ccl_descarta_par_con_ratio_mal_cargado():
 
 def test_ccl_ignora_pares_faltantes():
     idx = pd.date_range("2025-01-01", periods=2)
-    p = pd.DataFrame({"L1": [500.0, 600.0], "A1": [1.0, 1.0]}, index=idx)
-    ccl = fx.ccl_implicito(p, [("L1", "A1", 1), ("NO", "HAY", 1)])
-    assert ccl.tolist() == [500.0, 600.0]
+    p = pd.DataFrame({"L1": [500.0, 600.0], "A1": [1.0, 1.0],
+                      "L2": [510.0, 610.0], "A2": [1.0, 1.0]}, index=idx)
+    ccl = fx.ccl_implicito(p, [("L1", "A1", 1), ("L2", "A2", 1), ("NO", "HAY", 1)])
+    assert ccl.tolist() == [505.0, 605.0]
+
+
+def test_ccl_sin_dos_pares_coincidentes_deja_el_dia_vacio():
+    # día 1: un par roto + uno sano (la mediana de 2 es el promedio: no se sabe cuál está mal)
+    # día 2: un único par (pasaría siempre su propio filtro)
+    # día 3: dos sanos + el roto → el roto se descarta y el día vale
+    idx = pd.date_range("2025-01-01", periods=3)
+    p = pd.DataFrame({"L1": [1600.0, None, 1600.0], "A1": [1.0, 1.0, 1.0],
+                      "L2": [160.0, 160.0, 160.0], "A2": [1.0, 1.0, 1.0],   # roto (10×)
+                      "L3": [None, None, 1620.0], "A3": [1.0, 1.0, 1.0]}, index=idx)
+    ccl = fx.ccl_implicito(p, [("L1", "A1", 1), ("L2", "A2", 1), ("L3", "A3", 1)])
+    assert ccl.index.tolist() == [idx[2]]
+    assert ccl.iloc[0] == 1610.0
 
 
 def test_a_usd_arrastra_tasa_sin_mirar_al_futuro():
