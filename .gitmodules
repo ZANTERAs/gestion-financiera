@@ -1,0 +1,20 @@
+[submodule "vendor/heat"]
+	path = vendor/heat
+	url = https://github.com/ZANTERAs/cedear-portfolio-ai.git
+	branch = pipeline-api
+[submodule "vendor/valuation"]
+	path = vendor/valuation
+	url = https://github.com/ZANTERAs/cedear-fundamental-analysis.git
+	branch = pipeline-api
+[submodule "vendor/forecast_daily"]
+	path = vendor/forecast_daily
+	url = https://github.com/ZANTERAs/daily-return-forecaster.git
+	branch = pipeline-api
+[submodule "vendor/timing_hourly"]
+	path = vendor/timing_hourly
+	url = https://github.com/ZANTERAs/hourly-tendency-autotune.git
+	branch = pipeline-api
+[submodule "vendor/risk_r"]
+	path = vendor/risk_r
+	url = https://github.com/ZANTERAs/portfolio-panel-lider-r.git
+	branch = pipeline-api

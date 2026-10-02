@@ -1,0 +1,203 @@
+"""CLI del pipeline de gestión de cartera.
+
+Uso:
+    python pipeline.py                 # todas las etapas
+    python pipeline.py --fast          # saltea 4a y 4b
+    python pipeline.py --only 3        # sólo una etapa (lee salidas previas de runs/<fecha>/)
+    python pipeline.py --from 5        # desde una etapa hasta el final
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import subprocess
+import sys
+from datetime import date
+from pathlib import Path
+from typing import Any, Callable
+
+import pandas as pd
+
+from core import config as config_mod
+from core import data, fx, schemas
+from core.config import Config
+
+log = logging.getLogger("pipeline")
+
+ETAPAS = ["1", "2", "3", "4a", "4b", "5", "6", "7"]
+LENTAS = {"4a", "4b"}  # las que saltea --fast
+
+
+# ── run.json ──────────────────────────────────────────────────────────────────
+
+def actualizar_run(run_dir: Path, **campos: Any) -> dict[str, Any]:
+    """Mergea `campos` en run_dir/run.json (excluidos se mergea por etapa)."""
+    ruta = run_dir / "run.json"
+    run = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {"excluidos": {}}
+    excluidos = campos.pop("excluidos", None)
+    if excluidos is not None:
+        run["excluidos"].update(excluidos)
+    run.update(campos)
+    ruta.write_text(json.dumps(run, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
+    return run
+
+
+def commits_submodules(raiz: Path) -> dict[str, str]:
+    """Commit HEAD de cada submodule en vendor/."""
+    out = {}
+    for d in sorted((raiz / "vendor").iterdir()):
+        if d.is_dir():
+            r = subprocess.run(["git", "-C", str(d), "rev-parse", "HEAD"], capture_output=True, text=True)
+            out[d.name] = r.stdout.strip() or "desconocido"
+    return out
+
+
+# ── etapas ────────────────────────────────────────────────────────────────────
+
+def etapa_0(cfg: Config, run_dir: Path) -> None:
+    """Config: registra config, hash y commits de submodules en run.json."""
+    run_dir.mkdir(parents=True, exist_ok=True)
+    actualizar_run(
+        run_dir, fecha=run_dir.name, config=cfg.raw, config_hash=cfg.hash,
+        submodules=commits_submodules(config_mod.RAIZ),
+    )
+
+
+def precios_usd(cfg: Config, cierres: pd.DataFrame, monedas: dict[str, str]) -> tuple[pd.DataFrame, pd.Series]:
+    """Arma la tabla fecha × ticker (símbolo BYMA) de cierres en USD, más MERVAL.
+
+    - CEDEAR: precio del subyacente, convertido con `<MON>USD=X` si no cotiza en USD.
+    - Local y benchmark: precio en ARS / CCL implícito.
+
+    Args:
+        cfg: configuración.
+        cierres: cierres en moneda original, columnas = tickers de Yahoo.
+        monedas: ticker de Yahoo → moneda de cotización (de `info["currency"]`).
+
+    Returns:
+        (precios en USD, serie CCL).
+    """
+    ccl = fx.ccl_implicito(cierres, [tuple(p) for p in cfg["ingesta"]["ccl_pares"]])
+    cols: dict[str, pd.Series] = {}
+    for fila in cfg.universo.itertuples():
+        und = fila.underlying
+        if und not in cierres:
+            continue
+        serie = cierres[und].dropna()
+        mon = monedas.get(und, "USD")
+        if fila.tipo == "local":
+            cols[fila.cedear] = fx.a_usd(serie, ccl)
+        elif mon == "USD":
+            cols[fila.cedear] = serie
+        elif f"{mon}USD=X" in cierres:
+            cols[fila.cedear] = fx.a_usd(serie, cierres[f"{mon}USD=X"].dropna(), divide=False)
+        else:
+            log.warning("%s cotiza en %s y no hay tipo de cambio; se excluye", und, mon)
+    bench = cfg["ingesta"]["benchmark"]
+    if bench in cierres:
+        cols["MERVAL"] = fx.a_usd(cierres[bench].dropna(), ccl)
+    tabla = pd.DataFrame(cols).sort_index().dropna(how="all")
+    return schemas.PRECIOS_USD.validate(tabla), ccl
+
+
+def etapa_1(cfg: Config, run_dir: Path, fast: bool = False) -> None:
+    """Ingesta: única etapa con red. Llena la caché y escribe prices_usd/ccl del día."""
+    cache, ing = cfg.ruta("cache"), cfg["ingesta"]
+    ttl, hilos = ing["ttl_horas"], ing["hilos"]
+    u = cfg.universo
+    unders = u["underlying"].tolist()
+    cedears = u.loc[u.tipo == "cedear", "underlying"].tolist()
+    pares = [x for p in ing["ccl_pares"] for x in p[:2]]
+
+    log.info("info de %d tickers", len(unders))
+    fallos_info = data.descargar_info(unders, cache, ttl["info"], hilos)
+    monedas = {}
+    for t in unders:
+        try:
+            monedas[t] = data.cargar_info(t, cache).get("currency") or "USD"
+        except FileNotFoundError:
+            pass
+    fx_tk = sorted({f"{m}USD=X" for t, m in monedas.items() if m not in ("USD", "ARS")})
+
+    contexto = [ing["benchmark"], *ing["mercado"], *ing["etfs_sector"], *fx_tk]
+    diarios = list(dict.fromkeys(unders + pares + contexto))
+    log.info("precios diarios de %d tickers", len(diarios))
+    fallos_diario = data.descargar_diario(diarios, cache, ing["anios_diario"], ttl["precios"])
+
+    log.info("estados contables de %d CEDEARs", len(cedears))
+    fallos_estados = data.descargar_estados(cedears, cache, ttl["estados"], hilos)
+
+    if not fast:
+        horarios = list(dict.fromkeys(cedears + ["SPY", *ing["etfs_sector"]]))
+        log.info("precios horarios de %d tickers", len(horarios))
+        data.descargar_horario(horarios, cache, ttl["horario"])
+        data.descargar_earnings(cedears, cache, ttl["earnings"], hilos)
+
+    tabla, ccl = precios_usd(cfg, data.cierres(diarios, cache), monedas)
+    tabla.to_parquet(run_dir / "prices_usd.parquet")
+    ccl.to_frame().to_parquet(run_dir / "ccl.parquet")
+
+    excluidos = {}
+    for fila in u.itertuples():
+        und = fila.underlying
+        motivo = fallos_diario.get(und) or (fallos_info.get(und) and f"sin info: {fallos_info[und]}")
+        if not motivo and fila.cedear not in tabla:
+            motivo = "sin precio en USD"
+        if motivo:
+            excluidos[fila.cedear] = {"etapa": "1", "motivo": motivo}
+    for und, m in fallos_estados.items():
+        ced = u.loc[u.underlying == und, "cedear"].iloc[0]
+        excluidos.setdefault(ced, {"etapa": "1", "motivo": f"sin estados contables: {m}"})
+    actualizar_run(run_dir, excluidos=excluidos)
+    log.info("etapa 1 lista: %d tickers en USD, CCL último %.2f, %d excluidos",
+             tabla.shape[1], ccl.iloc[-1], len(excluidos))
+
+
+# ── CLI ───────────────────────────────────────────────────────────────────────
+
+def registro() -> dict[str, Callable[..., None]]:
+    """Etapa → función. Las etapas pendientes todavía no están registradas."""
+    return {"1": etapa_1}
+
+
+def etapas_a_correr(only: str | None, desde: str | None, fast: bool) -> list[str]:
+    """Resuelve la lista de etapas según --only / --from / --fast."""
+    if only:
+        sel = [only]
+    elif desde:
+        sel = ETAPAS[ETAPAS.index(desde):]
+    else:
+        sel = list(ETAPAS)
+    return [e for e in sel if not (fast and e in LENTAS)]
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--only", choices=ETAPAS, help="correr sólo esta etapa")
+    g.add_argument("--from", dest="desde", choices=ETAPAS, help="correr desde esta etapa")
+    p.add_argument("--fast", action="store_true", help="saltear 4a y 4b")
+    p.add_argument("--fecha", default=date.today().isoformat(), help="carpeta runs/<fecha>")
+    p.add_argument("--config", default=str(config_mod.RAIZ / "config" / "config.yaml"))
+    p.add_argument("-v", "--verbose", action="store_true")
+    a = p.parse_args(argv)
+
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")  # consola de Windows
+    logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
+    cfg = config_mod.cargar(a.config)
+    run_dir = cfg.ruta("runs") / a.fecha
+    etapa_0(cfg, run_dir)
+    funcs = registro()
+    for e in etapas_a_correr(a.only, a.desde, a.fast):
+        if e not in funcs:
+            log.warning("etapa %s todavía no implementada, se saltea", e)
+            continue
+        log.info("── etapa %s ──", e)
+        kwargs = {"fast": a.fast} if e == "1" else {}
+        funcs[e](cfg, run_dir, **kwargs)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,127 @@
+"""Tests de core/: config, fx y caché de datos."""
+from __future__ import annotations
+
+import os
+import time
+
+import pandas as pd
+import pandera.errors
+import pytest
+
+from core import config as config_mod
+from core import data, fx, schemas
+from tests.conftest import ohlcv_sintetico
+
+
+# ── config ────────────────────────────────────────────────────────────────────
+
+def test_config_real_es_valida():
+    cfg = config_mod.cargar()
+    assert len(cfg.universo) > 100
+    assert set(cfg.universo.tipo) == {"cedear", "local"}
+    assert len(cfg.hash) == 12
+
+
+def test_config_rechaza_bloque_local_inviable(cfg):
+    raw = {**cfg.raw, "cartera": {**cfg["cartera"], "bloque_local": {
+        "peso_total": 0.40, "pesos": {"GGAL": 0.35, "PAMP": 0.30, "TXAR": 0.20, "LOMA": 0.15}}}}
+    with pytest.raises(ValueError, match="inviable"):
+        config_mod.validar(raw)
+
+
+def test_config_rechaza_pesos_score_que_no_suman_1(cfg):
+    raw = {**cfg.raw, "score": {"peso_heat": 0.5, "peso_val": 0.5, "peso_pronostico": 0.3}}
+    with pytest.raises(ValueError, match="sumar 1"):
+        config_mod.validar(raw)
+
+
+def test_universo_rechaza_tickers_duplicados():
+    df = pd.DataFrame([["A", "A", 1, "x", "cedear", False], ["A", "B", 1, "x", "cedear", False]],
+                      columns=["cedear", "underlying", "ratio", "sector", "tipo", "ratio_verificado"])
+    with pytest.raises(pandera.errors.SchemaError):
+        schemas.UNIVERSO.validate(df)
+
+
+# ── fx ────────────────────────────────────────────────────────────────────────
+
+def test_ccl_es_la_mediana_de_los_pares():
+    idx = pd.date_range("2025-01-01", periods=3)
+    p = pd.DataFrame({"L1": [1000.0] * 3, "A1": [10.0] * 3,   # 1000×10/10 = 1000
+                      "L2": [1100.0] * 3, "A2": [1.0] * 3,    # 1100
+                      "L3": [1300.0] * 3, "A3": [1.0] * 3},   # 1300
+                     index=idx)
+    ccl = fx.ccl_implicito(p, [("L1", "A1", 10), ("L2", "A2", 1), ("L3", "A3", 1)])
+    assert (ccl == 1100).all()
+
+
+def test_ccl_descarta_par_con_ratio_mal_cargado():
+    idx = pd.date_range("2025-01-01", periods=2)
+    p = pd.DataFrame({"L1": [1600.0, 1600.0], "A1": [1.0, 1.0],
+                      "L2": [160.0, 160.0], "A2": [1.0, None],   # 10× abajo: ratio mal
+                      "L3": [1620.0, 1620.0], "A3": [1.0, 1.0]}, index=idx)
+    ccl = fx.ccl_implicito(p, [("L1", "A1", 1), ("L2", "A2", 1), ("L3", "A3", 1)])
+    assert ccl.tolist() == [1610.0, 1610.0]
+
+
+def test_ccl_ignora_pares_faltantes():
+    idx = pd.date_range("2025-01-01", periods=2)
+    p = pd.DataFrame({"L1": [500.0, 600.0], "A1": [1.0, 1.0]}, index=idx)
+    ccl = fx.ccl_implicito(p, [("L1", "A1", 1), ("NO", "HAY", 1)])
+    assert ccl.tolist() == [500.0, 600.0]
+
+
+def test_a_usd_arrastra_tasa_sin_mirar_al_futuro():
+    precios = pd.Series([1000.0, 1000.0, 1000.0], index=pd.to_datetime(["2025-01-01", "2025-01-02", "2025-01-03"]))
+    tasa = pd.Series([100.0, 200.0], index=pd.to_datetime(["2025-01-02", "2025-01-04"]))
+    usd = fx.a_usd(precios, tasa)
+    assert pd.isna(usd.iloc[0])          # no hay tasa previa: no se rellena hacia atrás
+    assert usd.iloc[1:].tolist() == [10.0, 10.0]  # el 3/1 usa la tasa del 2/1
+
+
+def test_a_usd_multiplica_para_pares_usd_por_moneda():
+    idx = pd.date_range("2025-01-01", periods=2)
+    assert fx.a_usd(pd.Series([10.0, 20.0], idx), pd.Series([1.1, 1.1], idx), divide=False).round(6).tolist() == [11.0, 22.0]
+
+
+# ── data ──────────────────────────────────────────────────────────────────────
+
+def test_descarga_diaria_cachea_y_respeta_ttl(tmp_path, fake_yf):
+    fallos = data.descargar_diario(["AAPL", "ROTO"], tmp_path, anios=1, ttl_horas=12)
+    assert list(fallos) == ["ROTO"]
+    df = data.cargar_diario("AAPL", tmp_path)
+    schemas.OHLCV.validate(df)
+    n = len(fake_yf.llamadas)
+    data.descargar_diario(["AAPL"], tmp_path, anios=1, ttl_horas=12)
+    assert len(fake_yf.llamadas) == n  # fresco en caché: no vuelve a descargar
+
+
+def test_cache_vencida_se_vuelve_a_descargar(tmp_path, fake_yf):
+    data.descargar_diario(["AAPL"], tmp_path, anios=1, ttl_horas=12)
+    ruta = tmp_path / "diario" / "AAPL.parquet"
+    viejo = time.time() - 13 * 3600
+    os.utime(ruta, (viejo, viejo))
+    n = len(fake_yf.llamadas)
+    data.descargar_diario(["AAPL"], tmp_path, anios=1, ttl_horas=12)
+    assert len(fake_yf.llamadas) == n + 1
+
+
+def test_ohlcv_horario_queda_sin_timezone():
+    df = ohlcv_sintetico(n=10, freq="h")
+    df.index = df.index.tz_localize("America/New_York")
+    assert data._limpiar_ohlcv(df).index.tz is None
+
+
+def test_info_estados_y_earnings_ida_y_vuelta(tmp_path, fake_yf):
+    assert data.descargar_info(["AAPL", "ROTO"], tmp_path, 24, 2).keys() == {"ROTO"}
+    assert data.cargar_info("AAPL", tmp_path)["currency"] == "USD"
+    data.descargar_estados(["AAPL"], tmp_path, 24, 2)
+    cf, fin = data.cargar_estados("AAPL", tmp_path)
+    assert cf.loc["Operating Cash Flow"].iloc[0] == 100.0
+    assert fin.loc["EBITDA"].iloc[0] == 50.0
+    data.descargar_earnings(["AAPL"], tmp_path, 24, 2)
+    assert len(data.cargar_earnings("AAPL", tmp_path)) == 2
+
+
+def test_cargar_sin_cache_falla_claro(tmp_path):
+    with pytest.raises(FileNotFoundError, match="etapa 1"):
+        data.cargar_diario("NADA", tmp_path)

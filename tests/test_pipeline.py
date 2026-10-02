@@ -1,0 +1,64 @@
+"""Tests de las etapas 0-1 y de la resolución de etapas del CLI."""
+from __future__ import annotations
+
+import json
+
+import pandas as pd
+import pytest
+
+import pipeline
+
+
+def test_etapa_1_arma_precios_en_usd(cfg, fake_yf):
+    run_dir = cfg.ruta("runs") / "2026-10-01"
+    pipeline.etapa_0(cfg, run_dir)
+    pipeline.etapa_1(cfg, run_dir, fast=True)
+
+    px = pd.read_parquet(run_dir / "prices_usd.parquet")
+    ccl = pd.read_parquet(run_dir / "ccl.parquet")["ccl"]
+    assert set(px.columns) == {"AAPL", "BAS", "GGAL", "MERVAL"}
+    assert ccl.round(6).eq(1000).all()
+
+    crudo = fake_yf.precios
+    pd.testing.assert_series_equal(px["AAPL"].dropna(), crudo["AAPL"]["Close"], check_names=False, check_freq=False)
+    assert (px["BAS"].dropna() / crudo["BAS.DE"]["Close"]).round(6).eq(1.1).all()       # EUR → USD
+    assert (px["GGAL"].dropna() * 1000 / crudo["GGAL.BA"]["Close"]).round(6).eq(1).all()  # ARS / CCL
+    assert (px["MERVAL"].dropna() * 1000 / crudo["^MERV"]["Close"]).round(6).eq(1).all()
+
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert run["config_hash"] == cfg.hash
+    assert run["excluidos"]["ROTO"]["etapa"] == "1"
+    assert "AAPL" not in run["excluidos"]
+
+
+def test_etapa_1_fast_no_baja_horario(cfg, fake_yf):
+    run_dir = cfg.ruta("runs") / "x"
+    pipeline.etapa_0(cfg, run_dir)
+    pipeline.etapa_1(cfg, run_dir, fast=True)
+    assert not (cfg.ruta("cache") / "horario").exists()
+    pipeline.etapa_1(cfg, run_dir, fast=False)
+    assert (cfg.ruta("cache") / "horario" / "AAPL.parquet").exists()
+    assert (cfg.ruta("cache") / "earnings" / "AAPL.parquet").exists()
+
+
+def test_etapa_1_es_idempotente(cfg, fake_yf):
+    run_dir = cfg.ruta("runs") / "x"
+    pipeline.etapa_0(cfg, run_dir)
+    pipeline.etapa_1(cfg, run_dir, fast=True)
+    primera = pd.read_parquet(run_dir / "prices_usd.parquet")
+    n = len(fake_yf.llamadas)
+    pipeline.etapa_1(cfg, run_dir, fast=True)
+    pd.testing.assert_frame_equal(primera, pd.read_parquet(run_dir / "prices_usd.parquet"))
+    # la 2ª corrida sólo reintenta lo que falló (ROTO), el resto sale de caché
+    assert all("ROTO" in str(c) for c in fake_yf.llamadas[n:])
+
+
+@pytest.mark.parametrize("only,desde,fast,esperado", [
+    (None, None, False, pipeline.ETAPAS),
+    (None, None, True, ["1", "2", "3", "5", "6", "7"]),
+    ("3", None, False, ["3"]),
+    (None, "5", False, ["5", "6", "7"]),
+    ("4a", None, True, []),
+])
+def test_etapas_a_correr(only, desde, fast, esperado):
+    assert pipeline.etapas_a_correr(only, desde, fast) == esperado

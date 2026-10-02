@@ -1,0 +1,64 @@
+# Configuración central del pipeline gestion-financiera.
+# Todo valor monetario se expresa en USD.
+
+frecuencia: semanal          # informativo: cada cuánto se espera correr el pipeline
+
+rutas:
+  cache: cache               # caché de descargas (git-ignored)
+  runs: runs                 # salidas por corrida (git-ignored)
+  universo: config/universe.csv
+
+ingesta:
+  anios_diario: 15           # historia diaria (el forecaster diario usa 15 años)
+  ttl_horas:                 # antigüedad máxima de la caché antes de re-descargar
+    precios: 12
+    info: 24
+    estados: 168
+    horario: 12
+    earnings: 168
+  hilos: 12
+  benchmark: "^MERV"
+  mercado: ["SPY", "^TNX"]   # contexto de mercado para los modelos de pronóstico
+  etfs_sector: ["XLK", "XLF", "XLE", "XLU", "XLV", "XLP", "XLY", "XLI", "XLRE", "XLB", "XLC"]
+  ccl_pares:                 # [local BYMA, ADR, acciones locales por ADR]
+    - ["GGAL.BA", "GGAL", 10]
+    - ["YPFD.BA", "YPF", 1]
+    - ["PAMP.BA", "PAM", 25]
+
+screening:
+  top_n: 20
+
+valuacion:
+  upside_min: 0.10
+  prob_subvaluada_min: 0.5
+  crecimiento: 0.08
+  anios: 10
+  simulaciones: 10000
+
+pronostico:
+  ic_min: 0.10               # debajo de este IC la señal pesa 0
+  ic_completo: 0.30          # conf = min(1, IC / ic_completo)
+  max_edad_modelo_dias: 28
+
+score:
+  peso_heat: 0.35
+  peso_val: 0.35
+  peso_pronostico: 0.30
+
+cartera:
+  tope_activo: 0.10
+  tope_sector: 0.30
+  bloque_local:
+    peso_total: 0.20
+    pesos: {GGAL: 0.35, PAMP: 0.30, TXAR: 0.20, LOMA: 0.15}
+
+riesgo:
+  perfil: moderado
+  perfiles:
+    conservador: {vol_max: 0.18, drawdown_max: -0.20}
+    moderado:    {vol_max: 0.25, drawdown_max: -0.30}
+    agresivo:    {vol_max: 0.35, drawdown_max: -0.45}
+  anios_backtest: 3
+  max_iteraciones: 3
+  factor_endurecer: 0.8      # topes × factor en cada re-iteración
+  rscript: "C:/Program Files/R/R-4.6.1/bin/Rscript.exe"
