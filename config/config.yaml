@@ -34,6 +34,10 @@ valuacion:
   crecimiento: 0.08
   anios: 10
   simulaciones: 10000
+  wacc_min: 0.07             # piso absoluto: wacc_usado = max(auto_wacc + prima_pais, wacc_min)
+  dcf_margen_min: 0.03       # si wacc_usado - crecimiento terminal < margen, el DCF no aplica
+  prima_pais:                # prima de riesgo país sumada al WACC según universe.csv:pais
+    AR:                      # ojo YAML: citar claves como "NO" (Noruega), si no se leen como false
 
 pronostico:
   ic_min: 0.10               # debajo de este IC la señal pesa 0

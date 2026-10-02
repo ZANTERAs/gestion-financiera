@@ -133,3 +133,52 @@ def test_etapas_2_y_3_registran_excluidos_por_etapa(cfg, cache_sintetico):
     # re-correr la 2 después de la 3 no arrastra exclusiones de la 3 (idempotente)
     pipeline.etapa_2(cfg, run_dir)
     assert set(pd.read_parquet(run_dir / "heat_scores.parquet").ticker) == {"AAPL", "BAS"}
+
+
+# ── piso de WACC, prima país y guarda del DCF ─────────────────────────────────
+
+def _con_info(cfg, und: str, **extra) -> None:
+    c = cfg.ruta("cache")
+    data._guardar({**data.cargar_info(und, c), **extra}, c / "info" / f"{und}.json")
+
+
+def test_beta_negativa_usa_el_piso(cfg, cache_sintetico):
+    _con_info(cfg, "AAPL", beta=-0.5)
+    fila = valuation.valuar_uno("AAPL", cfg)
+    assert fila["wacc_auto"] < 0.03                       # CAPM con beta negativa
+    assert fila["wacc_usado"] == cfg["valuacion"]["wacc_min"] == 0.07
+    assert fila["wacc_ajustado"] and fila["dcf_aplica"]
+
+
+def test_beta_normal_no_se_ajusta(cfg, cache_sintetico):
+    fila = valuation.valuar_uno("AAPL", cfg)              # beta 1 → WACC ≈ 8,1%
+    assert fila["wacc_usado"] == fila["wacc_auto"] > 0.07
+    assert not fila["wacc_ajustado"]
+
+
+def test_wacc_cerca_del_crecimiento_terminal_anula_el_dcf(cfg, cache_sintetico):
+    fa = importar_vendor("valuation", "fundamental_analysis")
+    cfg["valuacion"]["wacc_min"] = 0.0                    # sin piso, para poder acercarse
+    _con_info(cfg, "AAPL", beta=0.01)                     # WACC ≈ 4,3%: a 1,8 pp del terminal (beta 0 el repo la toma como 1)
+    fila = valuation.valuar_uno("AAPL", cfg)
+    assert fila["wacc_usado"] - fa.TERMINAL_GROWTH < 0.03
+    assert not fila["dcf_aplica"] and fila["dcf"] is None and fila["mc_p50"] is None
+    restantes = [m for m in (fila["graham"], fila["ddm"], fila["ev_ebitda"]) if m is not None]
+    assert fila["composite"] == pytest.approx(sum(restantes) / len(restantes))
+
+
+def test_prima_pais_se_suma_antes_del_piso(cfg, cache_sintetico):
+    cfg["valuacion"]["prima_pais"] = {"AR": 0.05}
+    _con_info(cfg, "ROTO", beta=1.0)                      # ROTO está marcado pais=AR
+    fila = valuation.valuar_uno("ROTO", cfg)
+    assert fila["wacc_usado"] == pytest.approx(fila["wacc_auto"] + 0.05)
+    _con_info(cfg, "ROTO", beta=-2.0)                     # auto + prima sigue bajo el piso
+    fila = valuation.valuar_uno("ROTO", cfg)
+    assert fila["wacc_auto"] + 0.05 < 0.07 and fila["wacc_usado"] == 0.07
+
+
+def test_prima_pais_sin_cargar_cuenta_como_cero(cfg, cache_sintetico, caplog):
+    cfg["valuacion"]["prima_pais"] = {"AR": None}
+    fila = valuation.valuar_uno("ROTO", cfg)
+    assert fila["wacc_usado"] == max(fila["wacc_auto"], 0.07)
+    assert "prima_pais[AR] sin cargar" in caplog.text

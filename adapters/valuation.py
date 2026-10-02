@@ -22,11 +22,27 @@ def _tasa_usd(moneda: str, cache) -> float:
     return float(data.cargar_diario(f"{moneda}USD=X", cache)["Close"].iloc[-1])
 
 
+def wacc_a_usar(fa, info: dict, pais: str, v_cfg: dict) -> tuple[float, float]:
+    """(wacc_auto, wacc_usado) con wacc_usado = max(auto_wacc + prima_pais, wacc_min).
+
+    El piso corrige betas no confiables (negativas o casi nulas), como sugiere el
+    README del repo de valuación para el override --wacc. Una prima de país sin
+    cargar en config cuenta como 0 y se avisa.
+    """
+    wacc_auto = fa.auto_wacc(info)
+    primas = v_cfg.get("prima_pais") or {}
+    prima = primas.get(pais)
+    if pais in primas and prima is None:
+        log.warning("prima_pais[%s] sin cargar en config.yaml; se usa 0", pais)
+    return wacc_auto, max(wacc_auto + (prima or 0.0), v_cfg["wacc_min"])
+
+
 def valuar_uno(ticker: str, cfg: Config) -> dict:
     """Valúa un CEDEAR sobre su subyacente y decide si pasa el filtro.
 
     Returns:
-        dict con valores monetarios en USD, upside, p_subvaluada, pasa y motivo.
+        dict con valores monetarios en USD, WACC auto/usado, si el DCF aplicó,
+        upside, p_subvaluada, pasa y motivo.
     """
     fa = importar_vendor("valuation", "fundamental_analysis")
     v_cfg, cache = cfg["valuacion"], cfg.ruta("cache")
@@ -34,15 +50,23 @@ def valuar_uno(ticker: str, cfg: Config) -> dict:
     info = data.cargar_info(und, cache)
     cashflow, financials = data.cargar_estados(und, cache)
 
-    v = fa.valuate(info, cashflow, financials, growth_rate=v_cfg["crecimiento"],
-                   years=v_cfg["anios"], include_mc=True, n_sims=v_cfg["simulaciones"])
+    pais = cfg.universo.set_index("cedear").at[ticker, "pais"]
+    wacc_auto, wacc_usado = wacc_a_usar(fa, info, pais, v_cfg)
+    # Guarda: con WACC demasiado cerca del crecimiento terminal el valor terminal explota.
+    # Se trata igual que un FCF no disponible: sin cash flow el repo no calcula DCF ni
+    # Monte Carlo, y el composite promedia los modelos restantes.
+    dcf_fuera = wacc_usado - fa.TERMINAL_GROWTH < v_cfg["dcf_margen_min"]
+    v = fa.valuate(info, None if dcf_fuera else cashflow, financials, growth_rate=v_cfg["crecimiento"],
+                   wacc=wacc_usado, years=v_cfg["anios"], include_mc=True, n_sims=v_cfg["simulaciones"])
     precio, comp, mc = v["current_price"], v["composite"], v["mc"]
 
     fila = {
         "ticker": ticker, "underlying": und,
         "as_of": data.cargar_diario(und, cache).index.max().normalize(),
         "precio": precio, "dcf": v["dcf_val"], "graham": v["graham"], "ddm": v["ddm_val"],
-        "ev_ebitda": v["ev_val"], "composite": comp, "wacc": v["wacc"],
+        "ev_ebitda": v["ev_val"], "composite": comp,
+        "wacc_auto": wacc_auto, "wacc_usado": wacc_usado,
+        "wacc_ajustado": abs(wacc_usado - wacc_auto) > 1e-12, "dcf_aplica": v["dcf_val"] is not None,
         "mc_p10": mc and mc["p10"], "mc_p50": mc and mc["p50"], "mc_p90": mc and mc["p90"],
         "upside": comp / precio - 1 if comp and precio else np.nan,
         "p_subvaluada": float(np.mean(mc["iv"] > precio)) if mc and precio else np.nan,
@@ -84,9 +108,11 @@ def run(tickers: list[str], cfg: Config) -> pd.DataFrame:
         except Exception as e:
             log.warning("valuación de %s falló: %s", t, e)
             filas.append({"ticker": t, "underlying": cfg.underlying(t), "pasa": False,
-                          "motivo": f"error: {type(e).__name__}: {e}"})
+                          "wacc_ajustado": False, "dcf_aplica": False, "motivo": f"error: {type(e).__name__}: {e}"})
     out = pd.DataFrame(filas).reindex(columns=[
-        "ticker", "underlying", "as_of", *MONETARIAS, "wacc", "upside", "p_subvaluada", "pasa", "motivo"])
-    out[MONETARIAS + ["wacc", "upside", "p_subvaluada"]] = out[MONETARIAS + ["wacc", "upside", "p_subvaluada"]].astype(float)
+        "ticker", "underlying", "as_of", *MONETARIAS, "wacc_auto", "wacc_usado", "wacc_ajustado",
+        "dcf_aplica", "upside", "p_subvaluada", "pasa", "motivo"])
+    flotantes = MONETARIAS + ["wacc_auto", "wacc_usado", "upside", "p_subvaluada"]
+    out[flotantes] = out[flotantes].astype(float)
     log.info("valuación: %d/%d pasan el filtro", out.pasa.sum(), len(out))
     return schemas.VALUACION.validate(out)
