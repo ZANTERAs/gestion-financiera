@@ -1,0 +1,260 @@
+# Contexto para retomar — gestion-financiera
+
+> **Para la próxima sesión:** leé este archivo completo antes de hacer nada. Al final está el
+> prompt original (rol, objetivo, contratos, reglas, criterios de aceptación). Los pasos 1-3 del
+> "Orden de trabajo" están cerrados; **el siguiente es el paso 4 (etapas 5 y 6, puente con R)**,
+> que todavía no se arrancó porque el usuario pidió explícitamente no correrlo.
+
+Última actualización: 2026-10-01.
+
+---
+
+## 1. Estado
+
+| Paso | Estado |
+|---|---|
+| 1. Leer repos + plan | ✅ plan aprobado (ver §4 y §5) |
+| 2. core/ + etapa 1 + tests | ✅ |
+| 3. Adaptadores etapas 2 y 3 | ✅ (incluye piso de WACC, §3.4) |
+| 4. Etapas 5 y 6 (cartera + riesgo en R) | ⏳ **siguiente** — no arrancado |
+| 5. Etapas 4a y 4b con caché de modelos | pendiente |
+| 6. Reporte, CLI completa, README | pendiente |
+
+Tests: `python -m pytest -q` → **37 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+
+Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
+"todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
+
+Último resultado real (2026-10-01): top 20 de heat encabezado por NVDA, MU, ADI, AVGO, ANET;
+pasan la valuación **CRM, VIST, BP, ABBV**.
+
+---
+
+## 2. Repos, ramas y entorno
+
+- Monorepo: `C:\Users\santi\GitHub\gestion-financiera` → `github.com/ZANTERAs/gestion-financiera` (**privado**), rama `main`.
+  Commits: `ae69916` paso 2 · `819812a` ratio YPF · `0d33e77` regla CCL 2+ pares · `346c1c9` paso 3 · `2923aae` piso WACC.
+- Submodules en `vendor/`, todos en la rama **`pipeline-api`** (pusheada a GitHub):
+
+| vendor/ | repo | HEAD | cambios hechos |
+|---|---|---|---|
+| heat | ZANTERAs/cedear-portfolio-ai | e8c6ed3 | stdout rewrap movido a `main()` |
+| valuation | ZANTERAs/cedear-fundamental-analysis | 05a8e0d | `valuate()` y `auto_wacc()` expuestas |
+| forecast_daily | ZANTERAs/daily-return-forecaster | c72303c | ninguno todavía |
+| timing_hourly | ZANTERAs/hourly-tendency-autotune | 42077d1 | ninguno todavía |
+| risk_r | ZANTERAs/portfolio-panel-lider-r | 28f6e2b | ninguno todavía |
+
+- **Los cambios a los repos se hacen dentro de `vendor/<x>/`** (son clones completos), se commitean
+  y pushean a `pipeline-api` desde ahí, y después se commitea el puntero en el monorepo.
+- Los clones originales en `C:\Users\santi\GitHub\<repo>` quedaron en `pipeline-api` sin cambios; no se usan.
+- `portfolio-panel-lider-r` no era repo git: se hizo `git init` y se creó en GitHub **privado** (rama `main` + `pipeline-api`).
+- `cedear_portfolio_ai`: el usuario eligió el **main local** como verdad. `pipeline-api` sale del main local;
+  `origin/main` sigue divergido (4/4) y **no se tocó** (no hubo force-push).
+- Cuenta GitHub: ZANTERAs (activa en `gh`).
+- Python 3.13; se instalaron `pandera 0.33`, `pyarrow 25`, `pytest 9`. Ya estaban torch 2.11, pandas 2.3, yfinance 1.3, ta, plotly, reportlab, sklearn.
+- R 4.6.1 **fuera del PATH**: `C:/Program Files/R/R-4.6.1/bin/Rscript.exe` (también en `config.yaml: riesgo.rscript`).
+  `jsonlite` y `PerformanceAnalytics` instalados. Ver `vendor/risk_r/CLAUDE.md`: multi-line `Rscript -e` segfaultea
+  vía Bash → escribir un `.R` temporal; leer `resultados.rds` requiere `cargar_paquetes()` antes.
+
+---
+
+## 3. Qué hay construido
+
+```
+config/config.yaml     umbrales, pesos, topes, perfiles, ttl de caché, pares CCL, piso WACC
+config/universe.csv    cedear, underlying, ratio, sector, tipo, pais, ratio_verificado (142 filas: 138 CEDEAR + 4 locales)
+core/config.py         Config (frozen): raw, universo, ruta(), hash, underlying(); validar() de coherencia
+core/schemas.py        pandera: UNIVERSO, OHLCV, PRECIOS_USD, CCL, HEAT, VALUACION
+core/data.py           ÚNICO módulo con yfinance. descargar_* (red, caché con TTL) / cargar_* (sólo caché)
+core/fx.py             ccl_implicito() y a_usd()
+adapters/__init__.py   importar_vendor(carpeta, modulo)
+adapters/heat.py       etapa 2
+adapters/valuation.py  etapa 3
+pipeline.py            CLI (--only/--from/--fast/--fecha/-v), etapas 0-3, run.json
+tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipeline, test_adapters
+```
+
+### 3.1 Caché y salidas
+- Caché (`cache/`, git-ignored): `diario/<T>.parquet`, `horario/<T>.parquet`, `info/<T>.json`,
+  `estados/<T>_cashflow.parquet` y `_financials.parquet`, `earnings/<T>.parquet`.
+  `info` va en JSON porque es un dict anidado.
+- Etapa 1 baja: info de todo el universo, diario 15 años (universo + pares CCL + ^MERV + SPY + ^TNX + 11 ETFs
+  sectoriales + `EURUSD=X`/`BRLUSD=X`), estados de los CEDEARs; sin `--fast` también horario 2y y earnings.
+- `runs/<fecha>/`: `run.json`, `prices_usd.parquet` (fecha × símbolo BYMA, USD, incluye `MERVAL`),
+  `ccl.parquet`, `heat_scores.parquet`, `valuation.parquet`.
+- `run.json`: fecha, config, config_hash, commits de submodules, `excluidos {ticker: {etapa, motivo}}`.
+  **Cada etapa reemplaza sólo sus propias entradas** (`actualizar_run(run_dir, etapa=..., excluidos=...)`),
+  y la etapa 2 lee sólo los excluidos de la etapa 1 → re-ejecución idempotente.
+
+### 3.2 Moneda / CCL
+- CEDEAR → precio del subyacente; si cotiza en EUR/BRL (`info["currency"]`) se convierte con `<MON>USD=X`.
+- Locales y ^MERV → ARS / CCL.
+- CCL = mediana de `local × ratio / ADR` de GGAL.BA/GGAL (10), YPFD.BA/YPF (**10**), PAMP.BA/PAM (25).
+- Filtro: se descarta el par a más de 20% de la mediana del día; **el día sólo vale con ≥2 pares coincidentes**
+  (con 1 par, o 2 que no coinciden, no se puede saber cuál está roto) → si no, NaN y `a_usd` arrastra el último CCL (nunca hacia atrás).
+- CCL al 2026-09-30: 1616,95; cubre 3566 fechas desde 2011-10-03.
+
+### 3.3 Etapas 2 y 3
+- Etapa 2: Heat Finder sobre **el universo completo** (el momentum es percentil dentro del universo) con
+  1 año de cierres; ranking; top N lo toma la etapa 3. Test verifica que coincide con llamar al repo directo.
+- Etapa 3: `valuate()` sobre el top 20; `upside = composite/precio − 1`, `p_subvaluada = mean(mc.iv > precio)`;
+  pasa si `upside ≥ 0.10` **o** `p_subvaluada ≥ 0.5`. Valores monetarios a USD. Error en un ticker no corta la etapa.
+- Si `financialCurrency ≠ currency` → **no pasa** (11 casos: ASML, TSM, SAP, SPOT, JD, PDD, BABA, PBR, VALE, CCJ, GSK):
+  el modelo dividiría valores en TWD/EUR/… por un precio USD, y en ADRs por acciones ordinarias.
+
+### 3.4 Piso de WACC (decisión del usuario, opción B con sus reglas)
+1. `wacc_usado = max(auto_wacc + prima_pais[pais], wacc_min)`, `wacc_min = 0.07`. **No ajustarlo mirando qué tickers pasan.**
+2. Guarda: si `wacc_usado − crecimiento terminal (0.025) < dcf_margen_min (0.03)` el DCF no aplica → se llama
+   `valuate()` con cashflow `None` (mismo camino que FCF no disponible: sin DCF ni MC; composite con el resto).
+   Con piso 0.07 hoy no puede dispararse (distancia mínima 4,5 pp).
+3. `pais` (ISO-2 del país de domicilio según Yahoo) en `universe.csv`; `prima_pais: {AR: }` en config,
+   **AR vacío: lo carga el usuario**; vacío cuenta como 0 con warning. Sólo BIOX + 4 locales son AR por domicilio
+   (VIST=MX, MELI/ARCO=UY, GLOB/CAAP=LU) — se le comentó al usuario que si prefiere exposición operativa son 5 cambios.
+4. `valuation.parquet`: `wacc_auto`, `wacc_usado`, `wacc_ajustado`, `dcf_aplica`.
+5. Tests de beta negativa → piso y de guarda del DCF, más prima antes del piso y prima vacía = 0.
+- Motivo: el README del repo de valuación ya dice usar `--wacc` cuando la beta no es confiable (negativa).
+- Efecto: BP upside +612% → +88%, ABBV +43% → +13%; siguen pasando CRM, VIST, BP, ABBV.
+
+---
+
+## 4. Decisiones tomadas
+
+**Respondidas por el usuario:**
+- IC para la regla de 4a: **promedio de los 5 folds del walk-forward** (`wf_ic_mean`).
+- Ratios CEDEAR: completados de memoria y **marcados `ratio_verificado = False`** (locales = True, ratio 1).
+- 4b: **excluir subyacentes no-US** (BARS_PER_DAY=7 asume sesión US) y registrar el motivo.
+- WACC: opción B con las reglas de §3.4.
+- YPF: ratio 10 por split 10:1 de YPFD.BA el 2026-08-03 (verificado con `yf.Ticker("YPFD.BA").splits`; pasa el filtro en 3566/3566 fechas).
+
+**Propuestas en el plan, el usuario no las objetó pero tampoco las confirmó una por una** (confirmar si surge duda):
+- Normalización de S: `heat/100`; `val` y `P50·conf` min-max entre candidatos de la corrida (un solo candidato → 0,5).
+- `--fast`: sin 4a, renormalizar pesos de S a 0,5/0,5.
+- 4b es **informativa** ("entrar ahora / esperar") y no entra en S; corre sólo para tickers con IC ≥ 0,10.
+- Topes 10% activo / 30% sector aplican a todo, incluido el bloque local; config valida
+  `bloque_local × 0,35 ≤ tope_activo` (ya implementado en `core/config.validar`).
+- Si los topes no dejan asignar todo (pocos CEDEARs) → línea `CASH_USD` sin tope para que sume 1.
+- Etapa 6: si vol o drawdown exceden el perfil, topes × `factor_endurecer` (0,8), máx. 3 iteraciones.
+- Perfiles (config): conservador 18%/−20%, **moderado 25%/−30%** (default), agresivo 35%/−45%, en USD.
+- Prints de los repos vendorizados: capturar con `redirect_stdout` → logger DEBUG, no reescribirlos.
+- Peers e histórico P/E-P/S de valuación: fuera del pipeline (el histórico se puede inyectar con un stub con `.history()` e `.income_stmt`).
+
+---
+
+## 5. Plan pendiente por repo (rama `pipeline-api`, sin cambiar lógica de modelos)
+
+**risk_r (paso 4):**
+- `R/config.R`: permitir override por variables de entorno `PPL_PRECIOS_CSV`, `PPL_PESOS_CSV`, `PPL_SALIDA_JSON`
+  (sin ellas, comportamiento idéntico al actual). Ojo: `02` re-`source`a `config.R`, por eso el override va ahí.
+- Nuevo `R/run_pipeline.R`: lee CSVs → arma la misma lista que `precios.rds` → corre `02_portfolio_metrics.R` sin cambios →
+  escribe `risk.json` (métricas por activo, cartera y MERVAL + equity). No llama a `01` ni `03` (sin red, sin gráficos).
+- Python escribe `weights.csv` y precios **en USD**; ejecuta Rscript; lee `risk.json`. Rf = 0 en el repo (Sharpe crudo).
+
+**forecast_daily (paso 5):**
+- Mover `_get_sector_etf(TICKER)` (red al importar, línea 95) adentro de `main()`.
+- `build_features(ohlcv, spy, sect, tnx, earn_dates) -> DataFrame` (cuerpo de `load_and_prepare_data` sin descargas).
+- `train_and_forecast(df, ticker, sector, sector_etf, model_dir) -> dict` (cuerpo de `main()` sin plot; agrega `wf_ic_mean`).
+- `forecast_from_saved(df, ticker, model_dir, max_age_days=28) -> dict | None`; guardar params del MinMaxScaler en la
+  metadata (los modelos viejos no los tienen → se reentrenan una vez).
+- `import plotly` adentro de `plot()`; `.pt` a `model_dir`. Globals `QUANTILES`/`N_Q` se setean como hoy.
+- Costo: 15 años × 100 épocas × (5 WF + 5 seeds) por ticker → 10-40 min/ticker en CPU la primera vez.
+- Nota: el CLAUDE.md de hourly dice "no tocar daily-return-forecaster"; este pedido lo supera.
+
+**timing_hourly (paso 5):**
+- `compare.py`: `sys.argv` y lookup de sector adentro de `main()`; `build_hourly_features(ohlcv_1h, spy_1h, sect_1h)`;
+  `autotune(df_full, ticker, sector, sector_etf, out_dir) -> dict`; `save_best_config(..., out_path)`.
+- `predict.py`: carga del JSON al importar (+ `sys.exit`) → `predict_from_config(df_full, cfg) -> dict` que setea los globals.
+- Respetar la duplicación deliberada compare/predict (ver su CLAUDE.md). Plotly lazy.
+- Adaptador: `best_config.json` < 28 días → predict (1-2 min), si no autotune (7-9 min).
+
+**Etapa 4a:** señal pesa 0 si `wf_ic_mean < 0.10`; `conf = min(1, IC/0.30)`.
+
+---
+
+## 6. Hallazgos que NO se tocaron (lógica de modelos) — mencionar en el reporte/README
+
+- `compare.py` (hourly): imprime `[skip]` pero no hace `continue` → la ventana 2y se entrena igual con las barras disponibles.
+- `auto_wacc`: `float(info.get("beta") or 1.0)` → beta exactamente 0 se toma como 1.
+- Heat Finder hace `warnings.filterwarnings("ignore")` global al importarse (silencia warnings del proceso).
+- Universo dentro del repo Heat Finder mapea Barrick a `GOLD` (hoy Gold.com Inc.); corregido sólo en nuestro `universe.csv` (`B,B`).
+- BK (Bank of NY Mellon): Yahoo devuelve 404 en info y precios → excluido en etapa 1 con motivo; país cargado a mano (US).
+
+## 7. Pendientes / preguntas abiertas
+
+- El usuario mandó un mensaje suelto **"4"** durante la sesión; no se arrancó el paso 4 y se le preguntó qué significaba. Sin respuesta aún.
+- `prima_pais.AR` vacía: la carga el usuario.
+- ¿`pais` por domicilio (actual) o por exposición operativa (VIST, MELI, ARCO, GLOB, CAAP)?
+- Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).
+
+---
+
+## 8. Prompt original (textual)
+
+```
+# Rol
+Sos un ingeniero de datos senior con experiencia en finanzas cuantitativas, Python y R. Trabajás de forma incremental, con tests, y preguntás antes de cambiar la lógica de un modelo.
+
+# Contexto
+Tengo 5 repos propios que hoy funcionan como scripts sueltos:
+
+1. CEDEAR Heat Finder (github.com/ZANTERAs/<repo-heat-finder>): heat score 0–100 de ~140 CEDEARs con 5 factores (valuación 30, analistas 25, earnings 20, momentum 15, técnico 10). Hoy termina en un PDF y un JSON.
+2. cedear-fundamental-analysis (github.com/ZANTERAs/cedear-fundamental-analysis): valor intrínseco por DCF, Graham, EV/EBITDA, DDM, composite, Monte Carlo DCF, peers e histórico P/E-P/S. CLI con flags.
+3. daily-return-forecaster (github.com/ZANTERAs/daily-return-forecaster): BiLSTM + atención, retorno a 20 ruedas con banda P10/P50/P90, walk-forward de 5 folds, ensemble de 5 seeds. El ticker está hardcodeado en main.py.
+4. hourly-tendency-autotune (github.com/ZANTERAs/hourly-tendency-autotune): LSTM horario, retorno a ~1 semana, sweep de 4 ventanas que guarda outputs/<TICKER>_best_config.json; predict.py lo reusa.
+5. portfolio-panel-lider-r (github.com/ZANTERAs/portfolio-panel-lider-r): en R, métricas de riesgo (vol, Sharpe, max drawdown, VaR 95%) y backtest vs Merval de una cartera fija GGAL/PAMP/TXAR/LOMA 35/30/20/15.
+
+Todos usan yfinance.
+
+# Objetivo
+Crear un monorepo `gestion-financiera` que orqueste los 5 repos como módulos de un pipeline de gestión de cartera:
+
+0 Config → 1 Ingesta (única etapa con red, caché parquet, CCL) → 2 Screening (Heat Finder, top 20) → 3 Valuación (filtro upside ≥ 10% o P(subvaluada) ≥ 0,5) → 4a Pronóstico 20d (señal pesa 0 si IC < 0,10) → 4b Timing 1 semana (solo activos con peso > 0) → 5 Construcción de cartera → 6 Riesgo y backtest en R (si vol o drawdown exceden el perfil, volver a 5 con topes más duros, máx. 3 iteraciones) → 7 Reporte.
+
+# Estructura
+gestion-financiera/
+  config/config.yaml        # umbrales, pesos, topes, perfil de riesgo, frecuencia
+  config/universe.csv       # cedear, underlying, ratio, sector, tipo (cedear|local)
+  core/data.py              # descarga y caché; único módulo que llama a yfinance
+  core/fx.py                # CCL implícito = precio local × ratio / ADR, mediana GGAL-YPF-PAMP
+  core/schemas.py           # validación de cada tabla (pandera)
+  adapters/heat.py, valuation.py, forecast_daily.py, timing_hourly.py, risk_r.py
+  portfolio/build.py
+  report/build_report.py
+  pipeline.py               # CLI
+  vendor/                   # los 5 repos como git submodules
+  tests/
+  runs/<fecha>/             # salidas de cada corrida (git-ignored)
+
+# Contratos
+- Cada adaptador: run(tickers: list[str], cfg: Config) -> pd.DataFrame, con columnas ticker y as_of.
+- Modelos de valuación y pronóstico usan el `underlying`; todo valor monetario en USD.
+- Salidas: heat_scores.parquet, valuation.parquet, forecast_20d.parquet, timing.parquet, weights.csv, risk.json, report.pdf, run.json.
+- Score combinado: S = 0,35·heat + 0,35·val + 0,30·(P50 · conf), cada componente normalizado a 0–1, conf = min(1, IC/0,30). Pesos proporcionales a S, tope 10% por activo y 30% por sector, más un bloque local Panel Líder 35/30/20/15 cuyo peso total sale de config.
+- Python ↔ R por archivos: Python escribe weights.csv y precios, ejecuta Rscript y lee risk.json. R no accede a la red.
+
+# Cambios en los repos
+Mínimos y en una rama `pipeline-api` de cada submodule: separar cálculo de PDF/gráficos, exponer funciones puras, parametrizar el ticker, leer datos inyectados en vez de llamar a yfinance, apagar Plotly en modo batch, reusar modelos y best_config.json con menos de 4 semanas. No cambies la lógica de ningún modelo; si algo no se puede envolver sin tocarla, frená y preguntame.
+
+# Reglas
+- Cada etapa es idempotente y re-ejecutable: `pipeline.py --only 3`, `--from 5`, `--fast` (saltea 4a/4b).
+- run.json guarda config, hash de config, commit de cada submodule y tickers excluidos con motivo.
+- Logging con niveles; nada de prints sueltos.
+- Type hints y docstrings en español.
+- Tests con pytest y datos sintéticos (fixtures), sin red.
+- El informe rotula el backtest como ilustrativo (la cartera se elige con datos de hoy) e incluye el disclaimer de que no es asesoramiento.
+
+# Orden de trabajo
+1. Leé los 5 repos y devolveme un plan: qué función vas a exponer de cada uno, con su firma, y qué archivos tocás. Esperá mi OK.
+2. core/ + etapa 1 + tests.
+3. Adaptadores de etapas 2 y 3.
+4. Etapas 5 y 6 (incluye el puente con R).
+5. Etapas 4a y 4b con caché de modelos.
+6. Reporte, CLI completa y README.
+Al cerrar cada paso, corré los tests y mostrame el resultado.
+
+# Criterios de aceptación
+- `python pipeline.py --fast` corre de punta a punta en menos de 10 minutos.
+- weights.csv suma 1 (±1e-6) y ningún activo supera su tope.
+- risk.json trae métricas por activo, de la cartera y del Merval.
+- `pytest` pasa sin conexión a internet.
+- README con instalación (Python y R), uso y diagrama del pipeline.
+```
