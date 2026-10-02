@@ -38,3 +38,37 @@ PRECIOS_USD = DataFrameSchema(
 )
 
 CCL = pa.SeriesSchema(float, Check.gt(0), index=_FECHAS, name="ccl", coerce=True)
+
+_BASE = {
+    "ticker": Column(str, unique=True),
+    "underlying": Column(str),
+    "as_of": Column("datetime64[ns]", nullable=True, coerce=True),
+}
+
+HEAT = DataFrameSchema(
+    {
+        **_BASE,
+        "heat": Column(float, Check.in_range(0, 100)),
+        "valuacion": Column(float, Check.in_range(0, 30)),
+        "analistas": Column(float, Check.in_range(0, 25)),
+        "earnings": Column(float, Check.in_range(0, 20)),
+        "momentum": Column(float, Check.in_range(0, 15)),
+        "tecnico": Column(float, Check.in_range(0, 10)),
+        "rank": Column(int, Check.ge(1)),
+    },
+    strict=True,
+)
+
+VALUACION = DataFrameSchema(
+    {
+        **_BASE,
+        **{c: Column(float, Check.ge(0), nullable=True) for c in
+           ["precio", "dcf", "graham", "ddm", "ev_ebitda", "composite", "mc_p10", "mc_p50", "mc_p90"]},
+        "wacc": Column(float, nullable=True),
+        "upside": Column(float, Check.ge(-1), nullable=True),
+        "p_subvaluada": Column(float, Check.in_range(0, 1), nullable=True),
+        "pasa": Column(bool),
+        "motivo": Column(str, nullable=True),
+    },
+    strict=True,
+)

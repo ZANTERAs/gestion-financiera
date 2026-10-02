@@ -31,12 +31,19 @@ LENTAS = {"4a", "4b"}  # las que saltea --fast
 
 # ── run.json ──────────────────────────────────────────────────────────────────
 
-def actualizar_run(run_dir: Path, **campos: Any) -> dict[str, Any]:
-    """Mergea `campos` en run_dir/run.json (excluidos se mergea por etapa)."""
+def actualizar_run(run_dir: Path, etapa: str | None = None, **campos: Any) -> dict[str, Any]:
+    """Mergea `campos` en run_dir/run.json.
+
+    `excluidos` reemplaza sólo las entradas de `etapa`, para que re-correr una
+    etapa no deje exclusiones viejas ni pise las de otras etapas.
+    """
     ruta = run_dir / "run.json"
     run = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {"excluidos": {}}
     excluidos = campos.pop("excluidos", None)
     if excluidos is not None:
+        if etapa is None:
+            raise ValueError("excluidos requiere etapa")
+        run["excluidos"] = {t: e for t, e in run["excluidos"].items() if e["etapa"] != etapa}
         run["excluidos"].update(excluidos)
     run.update(campos)
     ruta.write_text(json.dumps(run, indent=2, ensure_ascii=False, default=str), encoding="utf-8")
@@ -149,16 +156,48 @@ def etapa_1(cfg: Config, run_dir: Path, fast: bool = False) -> None:
     for und, m in fallos_estados.items():
         ced = u.loc[u.underlying == und, "cedear"].iloc[0]
         excluidos.setdefault(ced, {"etapa": "1", "motivo": f"sin estados contables: {m}"})
-    actualizar_run(run_dir, excluidos=excluidos)
+    actualizar_run(run_dir, etapa="1", excluidos=excluidos)
     log.info("etapa 1 lista: %d tickers en USD, CCL último %.2f, %d excluidos",
              tabla.shape[1], ccl.iloc[-1], len(excluidos))
+
+
+def etapa_2(cfg: Config, run_dir: Path) -> None:
+    """Screening: heat score de los CEDEARs que sobrevivieron la ingesta."""
+    from adapters import heat
+
+    excl = _excluidos(run_dir, etapa="1")
+    tickers = [t for t in cfg.universo.query("tipo == 'cedear'").cedear if t not in excl]
+    df = heat.run(tickers, cfg)
+    df.to_parquet(run_dir / "heat_scores.parquet")
+    log.info("etapa 2 lista: top %d = %s", cfg["screening"]["top_n"],
+             ", ".join(df.ticker.head(cfg["screening"]["top_n"])))
+
+
+def etapa_3(cfg: Config, run_dir: Path) -> None:
+    """Valuación del top N; marca quién pasa el filtro de upside / P(subvaluada)."""
+    from adapters import valuation
+
+    heat_df = schemas.HEAT.validate(pd.read_parquet(run_dir / "heat_scores.parquet"))
+    top = heat_df.nsmallest(cfg["screening"]["top_n"], "rank").ticker.tolist()
+    df = valuation.run(top, cfg)
+    df.to_parquet(run_dir / "valuation.parquet")
+    actualizar_run(run_dir, etapa="3", excluidos={
+        r.ticker: {"etapa": "3", "motivo": r.motivo} for r in df.itertuples() if not r.pasa})
+    log.info("etapa 3 lista: pasan %s", ", ".join(df.loc[df.pasa, "ticker"]) or "ninguno")
+
+
+def _excluidos(run_dir: Path, etapa: str) -> dict[str, dict]:
+    """Excluidos que registró `etapa` en run.json."""
+    ruta = run_dir / "run.json"
+    todos = json.loads(ruta.read_text(encoding="utf-8"))["excluidos"] if ruta.exists() else {}
+    return {t: e for t, e in todos.items() if e["etapa"] == etapa}
 
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
 def registro() -> dict[str, Callable[..., None]]:
     """Etapa → función. Las etapas pendientes todavía no están registradas."""
-    return {"1": etapa_1}
+    return {"1": etapa_1, "2": etapa_2, "3": etapa_3}
 
 
 def etapas_a_correr(only: str | None, desde: str | None, fast: bool) -> list[str]:

@@ -1,0 +1,135 @@
+"""Tests de las etapas 2 (heat) y 3 (valuación) con caché sintética."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+import pipeline
+from adapters import heat, importar_vendor, valuation
+from core import data
+from tests.conftest import ohlcv_sintetico
+
+BASE_INFO = {
+    "currency": "USD", "beta": 1.0, "sharesOutstanding": 1e9, "totalDebt": 0, "totalCash": 0,
+    "recommendationMean": 2.0, "numberOfAnalystOpinions": 10, "revenueGrowth": 0.2,
+    "earningsGrowth": 0.2, "profitMargins": 0.25, "sector": "Technology",
+}
+
+
+def _estados(ocf: float, capex: float, ebitda: float) -> tuple[pd.DataFrame, pd.DataFrame]:
+    col = pd.Timestamp("2025-12-31")
+    cf = pd.DataFrame({col: [ocf, capex]}, index=["Operating Cash Flow", "Capital Expenditure"])
+    return cf, pd.DataFrame({col: [ebitda]}, index=["EBITDA"])
+
+
+@pytest.fixture
+def cache_sintetico(cfg):
+    """Caché como la dejaría la etapa 1, para AAPL (barata), BAS.DE (cara, EUR) y ROTO (estados en TWD)."""
+    c = cfg.ruta("cache")
+    casos = {
+        # underlying: (info extra, (ocf, capex, ebitda), precio base, seed)
+        "AAPL": ({"currentPrice": 100.0, "trailingEps": 5.0, "bookValue": 20.0, "pegRatio": 0.9,
+                  "targetMeanPrice": 130.0}, (20e9, -5e9, 30e9), 100, 1),
+        "BAS.DE": ({"currency": "EUR", "currentPrice": 50.0, "trailingEps": 0.5, "bookValue": 5.0,
+                    "pegRatio": 4.5, "targetMeanPrice": 45.0}, (1e8, -5e7, 2e8), 50, 2),
+        "ROTO": ({"financialCurrency": "TWD", "currentPrice": 40.0, "trailingEps": 30.0, "bookValue": 200.0,
+                  "pegRatio": 1.5, "targetMeanPrice": 50.0}, (5e11, -1e11, 8e11), 40, 3),
+    }
+    for und, (extra, est, base, seed) in casos.items():
+        data._guardar({**BASE_INFO, **extra}, c / "info" / f"{und}.json")
+        cf, fin = _estados(*est)
+        data._guardar(cf, c / "estados" / f"{und}_cashflow.parquet")
+        data._guardar(fin, c / "estados" / f"{und}_financials.parquet")
+        data._guardar(ohlcv_sintetico(base=base, seed=seed), c / "diario" / f"{und}.parquet")
+    fx_eur = ohlcv_sintetico(seed=9) * 0 + 1.1
+    data._guardar(fx_eur.assign(Volume=0.0), c / "diario" / "EURUSD=X.parquet")
+    return c
+
+
+# ── etapa 2 ───────────────────────────────────────────────────────────────────
+
+def test_heat_puntua_y_rankea_con_simbolo_byma(cfg, cache_sintetico):
+    df = heat.run(["AAPL", "BAS", "ROTO"], cfg)
+    f = df.set_index("ticker")
+    assert f.at["AAPL", "valuacion"] > f.at["BAS", "valuacion"]   # PEG 0,9 vs 4,5
+    assert f.at["AAPL", "analistas"] > f.at["BAS", "analistas"]   # target +30% vs −10%
+    assert df.heat.is_monotonic_decreasing
+    assert set(df.ticker) == {"AAPL", "BAS", "ROTO"}       # símbolos BYMA, no "BAS.DE"
+    assert df.loc[df.ticker == "BAS", "underlying"].item() == "BAS.DE"
+    assert df["rank"].tolist() == [1, 2, 3]
+    assert np.allclose(df.heat, df[["valuacion", "analistas", "earnings", "momentum", "tecnico"]].sum(axis=1), atol=0.02)
+
+
+def test_heat_coincide_con_heat_finder_directo(cfg, cache_sintetico):
+    """El adaptador no altera el cálculo: mismo resultado que llamar al repo a mano."""
+    hf = importar_vendor("heat", "cedear_portfolio_ai")
+    c = cfg.ruta("cache")
+    unds = ["AAPL", "BAS.DE", "ROTO"]
+    cierres = data.cierres(unds, c)
+    cierres = cierres[cierres.index > cierres.index.max() - pd.Timedelta(days=365)]
+    esperado = hf.compute_all_scores({u: data.cargar_info(u, c) for u in unds}, hf.compute_price_metrics(cierres))
+    df = heat.run(["AAPL", "BAS", "ROTO"], cfg).set_index("underlying")
+    assert np.allclose(df.loc[esperado.index, "heat"], esperado["total"])
+
+
+# ── etapa 3 ───────────────────────────────────────────────────────────────────
+
+def test_valuacion_filtra_y_convierte_a_usd(cfg, cache_sintetico):
+    df = valuation.run(["AAPL", "BAS", "ROTO"], cfg).set_index("ticker")
+
+    assert df.at["AAPL", "pasa"] and df.at["AAPL", "upside"] >= 0.10
+    assert not df.at["BAS", "pasa"] and "bajo umbral" in df.at["BAS", "motivo"]
+    assert not df.at["ROTO", "pasa"] and "TWD" in df.at["ROTO", "motivo"]
+
+    assert df.at["BAS", "precio"] == pytest.approx(50 * 1.1)            # EUR → USD
+    bruto = importar_vendor("valuation", "fundamental_analysis").graham_number(
+        data.cargar_info("BAS.DE", cfg.ruta("cache")))
+    assert df.at["BAS", "graham"] == pytest.approx(bruto * 1.1)
+    assert df.at["AAPL", "upside"] == pytest.approx(df.at["AAPL", "composite"] / df.at["AAPL", "precio"] - 1)
+
+
+@pytest.mark.parametrize("composite,iv,pasa", [
+    (115.0, [50.0] * 10, True),               # upside 15%, P(sub)=0 → pasa por upside
+    (105.0, [110.0] * 6 + [50.0] * 4, True),  # upside 5%, P(sub)=0.6 → pasa por probabilidad
+    (105.0, [110.0] * 4 + [50.0] * 6, False), # upside 5%, P(sub)=0.4 → no pasa
+    (110.0, [50.0] * 10, True),               # upside exactamente 10% → pasa (≥)
+])
+def test_regla_del_filtro(cfg, cache_sintetico, monkeypatch, composite, iv, pasa):
+    fa = importar_vendor("valuation", "fundamental_analysis")
+    iv = np.array(iv)
+    monkeypatch.setattr(fa, "valuate", lambda *a, **k: {
+        "current_price": 100.0, "composite": composite, "dcf_val": None, "graham": None, "ddm_val": None,
+        "ev_val": composite, "wacc": 0.09, "mc": {"iv": iv, "p10": 1.0, "p50": 1.0, "p90": 1.0}})
+    fila = valuation.valuar_uno("AAPL", cfg)
+    assert fila["pasa"] is pasa
+    assert fila["p_subvaluada"] == pytest.approx((iv > 100).mean())
+
+
+def test_error_en_un_ticker_no_corta_la_etapa(cfg, cache_sintetico):
+    (cfg.ruta("cache") / "estados" / "AAPL_cashflow.parquet").unlink()
+    df = valuation.run(["AAPL", "BAS"], cfg).set_index("ticker")
+    assert not df.at["AAPL", "pasa"] and df.at["AAPL", "motivo"].startswith("error")
+    assert "bajo umbral" in df.at["BAS", "motivo"]
+
+
+# ── etapas 2-3 en el pipeline ─────────────────────────────────────────────────
+
+def test_etapas_2_y_3_registran_excluidos_por_etapa(cfg, cache_sintetico):
+    run_dir = cfg.ruta("runs") / "x"
+    pipeline.etapa_0(cfg, run_dir)
+    pipeline.actualizar_run(run_dir, etapa="1", excluidos={"ROTO": {"etapa": "1", "motivo": "test"}})
+
+    pipeline.etapa_2(cfg, run_dir)
+    assert set(pd.read_parquet(run_dir / "heat_scores.parquet").ticker) == {"AAPL", "BAS"}
+    pipeline.etapa_3(cfg, run_dir)
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert run["excluidos"]["BAS"]["etapa"] == "3"
+    assert run["excluidos"]["ROTO"]["etapa"] == "1"
+    assert "AAPL" not in run["excluidos"]
+
+    # re-correr la 2 después de la 3 no arrastra exclusiones de la 3 (idempotente)
+    pipeline.etapa_2(cfg, run_dir)
+    assert set(pd.read_parquet(run_dir / "heat_scores.parquet").ticker) == {"AAPL", "BAS"}
