@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -168,7 +169,7 @@ def test_wacc_cerca_del_crecimiento_terminal_anula_el_dcf(cfg, cache_sintetico):
 
 
 def test_prima_pais_se_suma_antes_del_piso(cfg, cache_sintetico):
-    cfg["valuacion"]["prima_pais"] = {"AR": 0.05}
+    cfg["valuacion"]["prima_pais"] = {"AR": {"valor": 0.05, "fecha": date.today(), "fuente": "test"}}
     _con_info(cfg, "ROTO", beta=1.0)                      # ROTO está marcado pais=AR
     fila = valuation.valuar_uno("ROTO", cfg)
     assert fila["wacc_usado"] == pytest.approx(fila["wacc_auto"] + 0.05)
@@ -177,8 +178,15 @@ def test_prima_pais_se_suma_antes_del_piso(cfg, cache_sintetico):
     assert fila["wacc_auto"] + 0.05 < 0.07 and fila["wacc_usado"] == 0.07
 
 
-def test_prima_pais_sin_cargar_cuenta_como_cero(cfg, cache_sintetico, caplog):
-    cfg["valuacion"]["prima_pais"] = {"AR": None}
-    fila = valuation.valuar_uno("ROTO", cfg)
-    assert fila["wacc_usado"] == max(fila["wacc_auto"], 0.07)
-    assert "prima_pais[AR] sin cargar" in caplog.text
+def test_prima_pais_vacia_corta_la_etapa(cfg, cache_sintetico):
+    cfg["valuacion"]["prima_pais"] = {"AR": {"valor": None, "fecha": date.today(), "fuente": "test"}}
+    with pytest.raises(ValueError, match=r"prima_pais\[AR\] sin valor"):
+        valuation.run(["AAPL"], cfg)                      # no se traga como error de un ticker
+
+
+def test_prima_pais_vieja_avisa(caplog):
+    v = {"prima_pais": {"AR": {"valor": 0.06, "fecha": "2026-01-01", "fuente": "x"}}}
+    assert valuation.primas_vigentes(v, hoy=date(2026, 1, 31)) == {"AR": 0.06}
+    assert "actualizarla" not in caplog.text
+    valuation.primas_vigentes(v, hoy=date(2026, 2, 1))
+    assert "actualizarla" in caplog.text

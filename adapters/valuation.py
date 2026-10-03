@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import date
 
 import numpy as np
 import pandas as pd
@@ -22,22 +23,41 @@ def _tasa_usd(moneda: str, cache) -> float:
     return float(data.cargar_diario(f"{moneda}USD=X", cache)["Close"].iloc[-1])
 
 
-def wacc_a_usar(fa, info: dict, pais: str, v_cfg: dict) -> tuple[float, float]:
+PRIMA_MAX_DIAS = 30
+
+
+def primas_vigentes(v_cfg: dict, hoy: date | None = None) -> dict[str, float]:
+    """{pais: prima} desde config `prima_pais: {XX: {valor, fecha, fuente}}`.
+
+    Raises:
+        ValueError: si alguna prima no tiene valor cargado.
+    Avisa con warning si la fecha tiene más de PRIMA_MAX_DIAS días.
+    """
+    hoy = hoy or date.today()
+    primas = {}
+    for pais, p in (v_cfg.get("prima_pais") or {}).items():
+        p = p or {}
+        if p.get("valor") is None:
+            raise ValueError(f"prima_pais[{pais}] sin valor en config.yaml")
+        fecha = pd.Timestamp(p.get("fecha")).date() if p.get("fecha") else None
+        if fecha is None or (hoy - fecha).days > PRIMA_MAX_DIAS:
+            log.warning("prima_pais[%s] = %s con fecha %s (> %d días): actualizarla",
+                        pais, p["valor"], fecha or "s/d", PRIMA_MAX_DIAS)
+        primas[pais] = float(p["valor"])
+    return primas
+
+
+def wacc_a_usar(fa, info: dict, pais: str, primas: dict[str, float], wacc_min: float) -> tuple[float, float]:
     """(wacc_auto, wacc_usado) con wacc_usado = max(auto_wacc + prima_pais, wacc_min).
 
     El piso corrige betas no confiables (negativas o casi nulas), como sugiere el
-    README del repo de valuación para el override --wacc. Una prima de país sin
-    cargar en config cuenta como 0 y se avisa.
+    README del repo de valuación para el override --wacc.
     """
     wacc_auto = fa.auto_wacc(info)
-    primas = v_cfg.get("prima_pais") or {}
-    prima = primas.get(pais)
-    if pais in primas and prima is None:
-        log.warning("prima_pais[%s] sin cargar en config.yaml; se usa 0", pais)
-    return wacc_auto, max(wacc_auto + (prima or 0.0), v_cfg["wacc_min"])
+    return wacc_auto, max(wacc_auto + primas.get(pais, 0.0), wacc_min)
 
 
-def valuar_uno(ticker: str, cfg: Config) -> dict:
+def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None) -> dict:
     """Valúa un CEDEAR sobre su subyacente y decide si pasa el filtro.
 
     Returns:
@@ -51,7 +71,8 @@ def valuar_uno(ticker: str, cfg: Config) -> dict:
     cashflow, financials = data.cargar_estados(und, cache)
 
     pais = cfg.universo.set_index("cedear").at[ticker, "pais"]
-    wacc_auto, wacc_usado = wacc_a_usar(fa, info, pais, v_cfg)
+    primas = primas_vigentes(v_cfg) if primas is None else primas
+    wacc_auto, wacc_usado = wacc_a_usar(fa, info, pais, primas, v_cfg["wacc_min"])
     # Guarda: con WACC demasiado cerca del crecimiento terminal el valor terminal explota.
     # Se trata igual que un FCF no disponible: sin cash flow el repo no calcula DCF ni
     # Monte Carlo, y el composite promedia los modelos restantes.
@@ -101,10 +122,11 @@ def run(tickers: list[str], cfg: Config) -> pd.DataFrame:
         DataFrame con ticker, underlying, as_of, valores en USD, upside,
         p_subvaluada, pasa y motivo.
     """
+    primas = primas_vigentes(cfg["valuacion"])   # fuera del try: prima vacía corta la etapa
     filas = []
     for t in tickers:
         try:
-            filas.append(valuar_uno(t, cfg))
+            filas.append(valuar_uno(t, cfg, primas))
         except Exception as e:
             log.warning("valuación de %s falló: %s", t, e)
             filas.append({"ticker": t, "underlying": cfg.underlying(t), "pasa": False,

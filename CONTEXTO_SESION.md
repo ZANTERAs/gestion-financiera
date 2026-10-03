@@ -5,7 +5,7 @@
 > "Orden de trabajo" están cerrados; **el siguiente es el paso 4 (etapas 5 y 6, puente con R)**,
 > que todavía no se arrancó porque el usuario pidió explícitamente no correrlo.
 
-Última actualización: 2026-10-01.
+Última actualización: 2026-10-03.
 
 ---
 
@@ -20,13 +20,13 @@
 | 5. Etapas 4a y 4b con caché de modelos | pendiente |
 | 6. Reporte, CLI completa, README | pendiente |
 
-Tests: `python -m pytest -q` → **37 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **38 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
 
-Último resultado real (2026-10-01): top 20 de heat encabezado por NVDA, MU, ADI, AVGO, ANET;
-pasan la valuación **CRM, VIST, BP, ABBV**.
+Último resultado real (2026-10-03, prima AR 0,0650): top 20 encabezado por MU, NVDA, AVGO, ADI, NBIS;
+pasan la valuación **ABBV, BP, CRM, CVX, TTE** (VIST salió del top 20 de heat).
 
 ---
 
@@ -107,9 +107,10 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
 2. Guarda: si `wacc_usado − crecimiento terminal (0.025) < dcf_margen_min (0.03)` el DCF no aplica → se llama
    `valuate()` con cashflow `None` (mismo camino que FCF no disponible: sin DCF ni MC; composite con el resto).
    Con piso 0.07 hoy no puede dispararse (distancia mínima 4,5 pp).
-3. `pais` (ISO-2 del país de domicilio según Yahoo) en `universe.csv`; `prima_pais: {AR: }` en config,
-   **AR vacío: lo carga el usuario**; vacío cuenta como 0 con warning. Sólo BIOX + 4 locales son AR por domicilio
-   (VIST=MX, MELI/ARCO=UY, GLOB/CAAP=LU) — se le comentó al usuario que si prefiere exposición operativa son 5 cambios.
+3. `pais` = **país donde opera** (decisión 2026-10-03): VIST y CAAP → AR, GLOB → US; MELI y ARCO sin prima
+   con `prima_pendiente = True` (columna nueva en `universe.csv`; el reporte debe mostrarlas si peso > 0).
+   `prima_pais: {AR: {valor, fecha, fuente}}`; `primas_vigentes()` levanta ValueError si valor vacío (corta la etapa)
+   y avisa si fecha > 30 días. AR = 0,0650 (EMBI cierre 2026-10-02; fuentes entre 650 y 655 pb).
 4. `valuation.parquet`: `wacc_auto`, `wacc_usado`, `wacc_ajustado`, `dcf_aplica`.
 5. Tests de beta negativa → piso y de guarda del DCF, más prima antes del piso y prima vacía = 0.
 - Motivo: el README del repo de valuación ya dice usar `--wacc` cuando la beta no es confiable (negativa).
@@ -180,9 +181,8 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
 
 ## 7. Pendientes / preguntas abiertas
 
-- El usuario mandó un mensaje suelto **"4"** durante la sesión; no se arrancó el paso 4 y se le preguntó qué significaba. Sin respuesta aún.
-- `prima_pais.AR` vacía: la carga el usuario.
-- ¿`pais` por domicilio (actual) o por exposición operativa (VIST, MELI, ARCO, GLOB, CAAP)?
+- Paso 4: el usuario pidió esperar su OK después de ver la tabla de la etapa 3 con prima AR (2026-10-03).
+- Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
 - Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).
 
 ---

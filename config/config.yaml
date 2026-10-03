@@ -36,8 +36,10 @@ valuacion:
   simulaciones: 10000
   wacc_min: 0.07             # piso absoluto: wacc_usado = max(auto_wacc + prima_pais, wacc_min)
   dcf_margen_min: 0.03       # si wacc_usado - crecimiento terminal < margen, el DCF no aplica
-  prima_pais:                # prima de riesgo país sumada al WACC según universe.csv:pais
-    AR:                      # ojo YAML: citar claves como "NO" (Noruega), si no se leen como false
+  prima_pais:                # prima de riesgo país sumada al WACC según universe.csv:pais (país donde opera)
+    # valor en decimales; la etapa 3 avisa si fecha tiene > 30 días y falla si valor está vacío.
+    # ojo YAML: citar claves como "NO" (Noruega), si no se leen como false
+    AR: {valor: 0.0650, fecha: 2026-10-02, fuente: "JP Morgan EMBI"}
 
 pronostico:
   ic_min: 0.10               # debajo de este IC la señal pesa 0

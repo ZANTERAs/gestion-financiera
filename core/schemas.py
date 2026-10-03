@@ -13,6 +13,7 @@ UNIVERSO = DataFrameSchema(
         "tipo": Column(str, Check.isin(["cedear", "local"])),
         "pais": Column(str, Check.str_length(2, 2)),
         "ratio_verificado": Column(bool, coerce=True),
+        "prima_pendiente": Column(bool, coerce=True),  # prima país sin definir (opera en varios países)
     },
     strict=True,
 )

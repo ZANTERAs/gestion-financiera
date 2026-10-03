@@ -39,7 +39,7 @@ class Config:
     @property
     def hash(self) -> str:
         """SHA-256 (12 caracteres) de la config y el universo, para run.json."""
-        blob = json.dumps(self.raw, sort_keys=True) + self.universo.to_csv(index=False)
+        blob = json.dumps(self.raw, sort_keys=True, default=str) + self.universo.to_csv(index=False)
         return hashlib.sha256(blob.encode()).hexdigest()[:12]
 
     def underlying(self, ticker: str) -> str:
