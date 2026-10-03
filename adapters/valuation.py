@@ -77,16 +77,21 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
     # Se trata igual que un FCF no disponible: sin cash flow el repo no calcula DCF ni
     # Monte Carlo, y el composite promedia los modelos restantes.
     dcf_fuera = wacc_usado - fa.TERMINAL_GROWTH < v_cfg["dcf_margen_min"]
-    v = fa.valuate(info, None if dcf_fuera else cashflow, financials, growth_rate=v_cfg["crecimiento"],
+    # Tope de crecimiento: con g ≥ WACC los flujos descontados crecen año a año.
+    g_usado = min(v_cfg["crecimiento"], wacc_usado - v_cfg["crecimiento_margen"])
+    v = fa.valuate(info, None if dcf_fuera else cashflow, financials, growth_rate=g_usado,
                    wacc=wacc_usado, years=v_cfg["anios"], include_mc=True, n_sims=v_cfg["simulaciones"])
     precio, comp, mc = v["current_price"], v["composite"], v["mc"]
+    as_of = data.cargar_diario(und, cache).index.max().normalize()
+    cierre_estados = pd.to_datetime(cashflow.columns).max() if cashflow is not None and not cashflow.empty else None
+    meses_estados = (as_of - cierre_estados).days / 30.44 if cierre_estados is not None else None
 
     fila = {
         "ticker": ticker, "underlying": und,
-        "as_of": data.cargar_diario(und, cache).index.max().normalize(),
+        "as_of": as_of,
         "precio": precio, "dcf": v["dcf_val"], "graham": v["graham"], "ddm": v["ddm_val"],
         "ev_ebitda": v["ev_val"], "composite": comp,
-        "wacc_auto": wacc_auto, "wacc_usado": wacc_usado,
+        "wacc_auto": wacc_auto, "wacc_usado": wacc_usado, "g_usado": g_usado, "cierre_estados": cierre_estados,
         "wacc_ajustado": abs(wacc_usado - wacc_auto) > 1e-12, "dcf_aplica": v["dcf_val"] is not None,
         "mc_p10": mc and mc["p10"], "mc_p50": mc and mc["p50"], "mc_p90": mc and mc["p90"],
         "upside": comp / precio - 1 if comp and precio else np.nan,
@@ -98,6 +103,8 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
         # El modelo divide valores en moneda de los estados por un precio en otra moneda
         # (y en ADRs, por acciones ordinarias): el upside no es interpretable.
         fila.update(pasa=False, motivo=f"estados en {moneda_estados}, cotiza en {moneda}")
+    elif meses_estados is not None and meses_estados > v_cfg["estados_max_meses"]:
+        fila.update(pasa=False, motivo=f"estados de {cierre_estados:%Y-%m} ({meses_estados:.0f} meses)")
     elif not precio or comp is None:
         fila.update(pasa=False, motivo="sin precio o sin ningún modelo aplicable")
     else:
@@ -132,9 +139,10 @@ def run(tickers: list[str], cfg: Config) -> pd.DataFrame:
             filas.append({"ticker": t, "underlying": cfg.underlying(t), "pasa": False,
                           "wacc_ajustado": False, "dcf_aplica": False, "motivo": f"error: {type(e).__name__}: {e}"})
     out = pd.DataFrame(filas).reindex(columns=[
-        "ticker", "underlying", "as_of", *MONETARIAS, "wacc_auto", "wacc_usado", "wacc_ajustado",
-        "dcf_aplica", "upside", "p_subvaluada", "pasa", "motivo"])
-    flotantes = MONETARIAS + ["wacc_auto", "wacc_usado", "upside", "p_subvaluada"]
+        "ticker", "underlying", "as_of", *MONETARIAS, "wacc_auto", "wacc_usado", "g_usado", "wacc_ajustado",
+        "dcf_aplica", "cierre_estados", "upside", "p_subvaluada", "pasa", "motivo"])
+    flotantes = MONETARIAS + ["wacc_auto", "wacc_usado", "g_usado", "upside", "p_subvaluada"]
+    out["cierre_estados"] = pd.to_datetime(out["cierre_estados"])
     out[flotantes] = out[flotantes].astype(float)
     log.info("valuación: %d/%d pasan el filtro", out.pasa.sum(), len(out))
     return schemas.VALUACION.validate(out)

@@ -190,3 +190,25 @@ def test_prima_pais_vieja_avisa(caplog):
     assert "actualizarla" not in caplog.text
     valuation.primas_vigentes(v, hoy=date(2026, 2, 1))
     assert "actualizarla" in caplog.text
+
+
+# ── tope de crecimiento y antigüedad de estados ───────────────────────────────
+
+def test_crecimiento_topeado_por_wacc(cfg, cache_sintetico):
+    _con_info(cfg, "AAPL", beta=-0.5)                     # WACC al piso 7%
+    fila = valuation.valuar_uno("AAPL", cfg)
+    assert fila["g_usado"] == pytest.approx(0.07 - 0.02)
+    cfg["valuacion"]["crecimiento"] = 0.03                # config por debajo del tope → se respeta
+    assert valuation.valuar_uno("AAPL", cfg)["g_usado"] == 0.03
+
+
+def test_estados_viejos_no_pasan(cfg, cache_sintetico):
+    c = cfg.ruta("cache")
+    cf, _ = _estados(20e9, -5e9, 30e9)
+    as_of = data.cargar_diario("AAPL", c).index.max()
+    for meses, pasa in [(15, True), (17, False)]:
+        data._guardar(cf.set_axis([as_of - pd.DateOffset(months=meses)], axis=1),
+                      c / "estados" / "AAPL_cashflow.parquet")
+        fila = valuation.valuar_uno("AAPL", cfg)
+        assert fila["pasa"] is pasa, fila["motivo"]
+        assert ("meses" in fila["motivo"]) is not pasa

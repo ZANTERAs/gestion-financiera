@@ -32,6 +32,8 @@ valuacion:
   upside_min: 0.10
   prob_subvaluada_min: 0.5
   crecimiento: 0.08
+  crecimiento_margen: 0.02   # g_usado = min(crecimiento, wacc_usado - margen): el FCF no crece más que el descuento
+  estados_max_meses: 16      # estados contables más viejos que esto (vs as_of) → no pasa
   anios: 10
   simulaciones: 10000
   wacc_min: 0.07             # piso absoluto: wacc_usado = max(auto_wacc + prima_pais, wacc_min)

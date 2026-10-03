@@ -20,7 +20,7 @@
 | 5. Etapas 4a y 4b con caché de modelos | pendiente |
 | 6. Reporte, CLI completa, README | pendiente |
 
-Tests: `python -m pytest -q` → **38 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **40 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
@@ -182,6 +182,12 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
 ## 7. Pendientes / preguntas abiertas
 
 - Paso 4: el usuario pidió esperar su OK después de ver la tabla de la etapa 3 con prima AR (2026-10-03).
+- **PR #1 en cedear-fundamental-analysis** (`fix/ddm-wacc-composite` → main): DDM con Ke despejado del WACC + guarda
+  Ke−g<3pp; composite sin None/0/negativos/NaN. Al aprobarse: merge a main, merge main → `pipeline-api`
+  (conflicto conocido en `analyze()`: quedarse con la llamada a `valuate()` y aplicar el fix dentro de `valuate()`),
+  push, actualizar puntero del submodule, re-correr etapa 3.
+- Etapa 3 (adaptador): `g_usado = min(crecimiento, wacc_usado − crecimiento_margen 0.02)`; `estados_max_meses: 16`.
+  BIOX (estados jun-2025, 15 meses) NO queda excluido con 16 — preguntado al usuario.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
 - Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).
 

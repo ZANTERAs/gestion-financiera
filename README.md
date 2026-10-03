@@ -17,3 +17,11 @@
 - Empresas que operan en varios países sin una prima única definida (hoy MELI y ARCO) van
   sin prima y con `prima_pendiente = True` en `config/universe.csv`; el reporte las señala
   si quedan con peso > 0 en la cartera.
+
+## Otras reglas de la etapa 3 (adaptador, no el repo de valuación)
+
+- **Piso de WACC:** `wacc_min = 0.07`, para betas no confiables (negativas o casi nulas).
+- **Tope de crecimiento:** `g_usado = min(crecimiento, wacc_usado − 0.02)`; con `g ≥ WACC` los
+  flujos descontados del DCF crecerían año a año.
+- **Estados viejos:** si el último cierre contable tiene más de 16 meses respecto del último
+  precio, el ticker no pasa (`motivo: estados de AAAA-MM (N meses)`).
