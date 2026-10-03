@@ -44,7 +44,8 @@ def construir(cands: pd.DataFrame, cfg: Config, tope_activo: float | None = None
     Args:
         cands: CEDEARs aprobados con columnas ticker, sector y score (S ≥ 0).
         tope_activo, tope_sector: topes duros; por defecto los de config (la etapa 6
-            los pasa endurecidos).
+            los pasa endurecidos). El bloque local es fijo por config (validado contra el
+            tope_activo de config) y no se endurece; sí cuenta para el tope de sector.
 
     Returns:
         DataFrame ticker, bloque (local|cedear|liquidez), sector, score, peso_objetivo,
@@ -60,8 +61,6 @@ def construir(cands: pd.DataFrame, cfg: Config, tope_activo: float | None = None
     local["peso"] = local.ticker.map(c["bloque_local"]["pesos"]) * c["bloque_local"]["peso_total"]
     local = local.assign(bloque="local", sector=local.ticker.map(sectores), score=float("nan"),
                          peso_objetivo=local.peso, motivo="")
-    if (local.peso > tope_activo + EPS).any():
-        raise ValueError(f"bloque local supera tope_activo {tope_activo}")
 
     ced = cands[["ticker", "sector", "score"]].copy()
     presupuesto = 1 - c["bloque_local"]["peso_total"]
@@ -96,7 +95,8 @@ def construir(cands: pd.DataFrame, cfg: Config, tope_activo: float | None = None
     # invariantes: suma 1 y topes duros
     activos = out[out.bloque != "liquidez"]
     assert abs(out.peso.sum() - 1) < 1e-6 and liquidez > -1e-9
-    assert (activos.peso <= tope_activo + 1e-9).all()
+    assert (activos.peso[activos.bloque == "cedear"] <= tope_activo + 1e-9).all()
+    assert (activos.peso[activos.bloque == "local"] <= c["tope_activo"] + 1e-9).all()
     assert (activos.groupby("sector").peso.sum() <= tope_sector + 1e-9).all()
     log.info("cartera: %d CEDEARs, liquidez %.1f%% (%s)", len(ced), 100 * liquidez, motivo or "sin recortes")
     return out

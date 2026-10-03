@@ -219,6 +219,47 @@ def etapa_5(cfg: Config, run_dir: Path) -> None:
     actualizar_run(run_dir, liquidez={"peso": float(liq.peso), "motivo": liq.motivo})
 
 
+def etapa_6(cfg: Config, run_dir: Path) -> None:
+    """Riesgo y backtest en R; si la cartera excede el perfil, vuelve a la etapa 5 con topes más duros.
+
+    Cada vuelta multiplica ambos topes por `factor_endurecer`, hasta `max_iteraciones` vueltas.
+    Deja weights.csv y risk.json de la última cartera evaluada; run.json guarda cada iteración.
+    """
+    from adapters import risk_r
+    from portfolio import build
+
+    r, c = cfg["riesgo"], cfg["cartera"]
+    perfil = r["perfiles"][r["perfil"]]
+    cands = candidatos(run_dir, cfg)
+    precios = pd.read_parquet(run_dir / "prices_usd.parquet")
+    tope_activo, tope_sector = c["tope_activo"], c["tope_sector"]
+    iteraciones = []
+    for vuelta in range(r["max_iteraciones"] + 1):
+        pesos = build.construir(cands, cfg, tope_activo, tope_sector)
+        riesgo = risk_r.run(pesos, precios, cfg, run_dir / "riesgo")
+        vol, dd = riesgo["cartera"]["Volatilidad_anualizada"], riesgo["cartera"]["Max_drawdown"]
+        dentro = vol <= perfil["vol_max"] and dd >= perfil["drawdown_max"]
+        iteraciones.append({"vuelta": vuelta, "tope_activo": tope_activo, "tope_sector": tope_sector,
+                            "volatilidad": vol, "max_drawdown": dd, "dentro_del_perfil": dentro,
+                            "liquidez": float(pesos.loc[pesos.ticker == build.LIQUIDEZ, "peso"].iloc[0])})
+        log.info("riesgo vuelta %d: vol %.1f%% (máx %.0f%%), drawdown %.1f%% (máx %.0f%%) → %s",
+                 vuelta, 100 * vol, 100 * perfil["vol_max"], 100 * dd, 100 * perfil["drawdown_max"],
+                 "dentro del perfil" if dentro else "excede")
+        if dentro:
+            break
+        tope_activo *= r["factor_endurecer"]
+        tope_sector *= r["factor_endurecer"]
+    else:
+        log.warning("la cartera sigue fuera del perfil %s tras %d vueltas", r["perfil"], r["max_iteraciones"])
+
+    pesos.to_csv(run_dir / "weights.csv", index=False, float_format="%.10g")
+    riesgo.update(perfil={"nombre": r["perfil"], **perfil}, dentro_del_perfil=dentro, iteraciones=iteraciones)
+    (run_dir / "risk.json").write_text(json.dumps(riesgo, indent=2, ensure_ascii=False), encoding="utf-8")
+    liq = pesos.set_index("ticker").loc[build.LIQUIDEZ]
+    actualizar_run(run_dir, liquidez={"peso": float(liq.peso), "motivo": liq.motivo},
+                   riesgo={"dentro_del_perfil": dentro, "vueltas": len(iteraciones) - 1})
+
+
 def _excluidos(run_dir: Path, etapa: str) -> dict[str, dict]:
     """Excluidos que registró `etapa` en run.json."""
     ruta = run_dir / "run.json"
@@ -230,7 +271,7 @@ def _excluidos(run_dir: Path, etapa: str) -> dict[str, dict]:
 
 def registro() -> dict[str, Callable[..., None]]:
     """Etapa → función. Las etapas pendientes todavía no están registradas."""
-    return {"1": etapa_1, "2": etapa_2, "3": etapa_3, "5": etapa_5}
+    return {"1": etapa_1, "2": etapa_2, "3": etapa_3, "5": etapa_5, "6": etapa_6}
 
 
 def etapas_a_correr(only: str | None, desde: str | None, fast: bool) -> list[str]:

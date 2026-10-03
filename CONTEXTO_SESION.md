@@ -16,11 +16,11 @@
 | 1. Leer repos + plan | ✅ plan aprobado (ver §4 y §5) |
 | 2. core/ + etapa 1 + tests | ✅ |
 | 3. Adaptadores etapas 2 y 3 | ✅ (incluye piso de WACC, §3.4) |
-| 4. Etapas 5 y 6 (cartera + riesgo en R) | ⏳ etapa 5 hecha (`portfolio/build.py`); **falta puente R / etapa 6** |
+| 4. Etapas 5 y 6 (cartera + riesgo en R) | ✅ (falta OK del usuario sobre resultados) |
 | 5. Etapas 4a y 4b con caché de modelos | pendiente |
 | 6. Reporte, CLI completa, README | pendiente |
 
-Tests: `python -m pytest -q` → **49 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **53 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
@@ -202,7 +202,12 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
 - 2026-10-03 (decisión): filtro etapa 3 = sólo `upside_mediana ≥ 0.10` (P ya no es vía). Etapas 2-3 sobre todo el
   universo; prioridad = 0,5·heat/100 + 0,5·clip(upside,0,1)·P (P NaN → 0); top 10 (`screening.top_n_pronostico`)
   → run.json `top_pronostico`, que es lo que entra a 4a/4b **y a la cartera** (supuesto mío, confirmar).
-  Corrida: 23/137 aprueban; LIQUIDEZ 2%. Después: submodule, etapa 3, tabla con detalle por modelo,
+  Corrida: 23/137 aprueban; LIQUIDEZ 2%.
+- Etapa 6: `adapters/risk_r.py` escribe runs/<f>/riesgo/{precios,pesos}.csv (USD, ventana anios_backtest, LIQUIDEZ = precio
+  constante 1), corre `R/run_pipeline.R` con `PPL_DIR` (submodule risk_r pipeline-api 605a30a; una sola variable en vez de
+  las 3 del plan). Loop: si vol > vol_max o dd < drawdown_max → topes × 0,8, hasta max_iteraciones vueltas (1 + 3).
+  **El endurecimiento sólo afecta al bloque CEDEAR** (el local queda fijo; si no, GGAL 7% rompe el tope 6,4% en la 2ª vuelta).
+  Corrida 2026-10-03: vuelta 0 dentro del perfil moderado (vol 18,1%, dd −23,3%); MERVAL USD +35%/año. Después: submodule, etapa 3, tabla con detalle por modelo,
   n_modelos y g_usado, y esperar OK para el paso 4.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
 - Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).

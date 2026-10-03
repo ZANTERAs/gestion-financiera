@@ -84,3 +84,79 @@ def test_score_no_depende_de_los_otros_candidatos(cfg_cartera):
     solo = build.score(a, cfg_cartera).iloc[0]
     assert build.score(pd.concat([a, otros], ignore_index=True), cfg_cartera).iloc[0] == pytest.approx(solo)
     assert build.score(pd.concat([otros, a], ignore_index=True), cfg_cartera).iloc[-1] == pytest.approx(solo)
+
+
+# ── etapa 6: puente con R y endurecimiento de topes ──────────────────────────
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+import pipeline
+from adapters import risk_r
+
+
+def _precios_usd(tickers: list[str], n: int = 400) -> pd.DataFrame:
+    rng = np.random.default_rng(0)
+    idx = pd.bdate_range("2023-01-02", periods=n)
+    p = pd.DataFrame(100 * np.exp(np.cumsum(rng.normal(0, 0.01, (n, len(tickers) + 1)), axis=0)),
+                     index=idx, columns=tickers + ["MERVAL"])
+    p.iloc[5, 0] = np.nan                                   # feriado de una plaza
+    return p
+
+
+def test_preparar_precios_liquidez_constante_y_ventana():
+    pesos = pd.DataFrame({"ticker": ["AAPL", "KO", "LIQUIDEZ"], "peso": [0.4, 0.4, 0.2]})
+    p = risk_r.preparar_precios(pesos, _precios_usd(["AAPL", "KO"]), anios=1)
+    assert list(p.columns) == ["AAPL", "KO", "LIQUIDEZ", "MERVAL"]
+    assert (p.LIQUIDEZ == 1.0).all() and not p.isna().any().any()
+    assert p.index.min() >= p.index.max() - pd.DateOffset(years=1)
+
+
+def test_etapa_6_endurece_topes_hasta_entrar_en_el_perfil(cfg_cartera, tmp_path, monkeypatch):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    _precios_usd([t for t, _ in CEDEARS]).to_parquet(run_dir / "prices_usd.parquet")
+    monkeypatch.setattr(pipeline, "candidatos", lambda rd, cfg: _cands([t for t, _ in CEDEARS]))
+    # R falso: la vol cae con la liquidez; perfil moderado = vol máx 25%
+    def fake_run(pesos, precios, cfg, d):
+        liq = float(pesos.loc[pesos.ticker == "LIQUIDEZ", "peso"].iloc[0])
+        return {"cartera": {"Volatilidad_anualizada": 0.40 * (1 - liq), "Max_drawdown": -0.10}}
+    monkeypatch.setattr(risk_r, "run", fake_run)
+
+    pipeline.etapa_6(cfg_cartera, run_dir)
+    riesgo = json.loads((run_dir / "risk.json").read_text(encoding="utf-8"))
+    its = riesgo["iteraciones"]
+    assert riesgo["dentro_del_perfil"] and its[-1]["dentro_del_perfil"] and len(its) > 1
+    assert not any(i["dentro_del_perfil"] for i in its[:-1])
+    assert its[1]["tope_activo"] == pytest.approx(0.10 * 0.8) and its[1]["tope_sector"] == pytest.approx(0.30 * 0.8)
+    w = pd.read_csv(run_dir / "weights.csv")
+    assert w.peso.sum() == pytest.approx(1, abs=1e-6)
+    assert w[w.bloque == "cedear"].peso.max() <= its[-1]["tope_activo"] + 1e-9
+    local = w[w.bloque == "local"].set_index("ticker").peso                  # el bloque local no se endurece
+    assert local[["GGAL", "PAMP", "TXAR", "LOMA"]].tolist() == pytest.approx([0.07, 0.06, 0.04, 0.03])
+
+
+def test_etapa_6_corta_en_max_iteraciones(cfg_cartera, tmp_path, monkeypatch):
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    _precios_usd([t for t, _ in CEDEARS]).to_parquet(run_dir / "prices_usd.parquet")
+    monkeypatch.setattr(pipeline, "candidatos", lambda rd, cfg: _cands(["AAPL"]))
+    monkeypatch.setattr(risk_r, "run", lambda *a: {"cartera": {"Volatilidad_anualizada": 0.9, "Max_drawdown": -0.5}})
+    pipeline.etapa_6(cfg_cartera, run_dir)
+    riesgo = json.loads((run_dir / "risk.json").read_text(encoding="utf-8"))
+    assert not riesgo["dentro_del_perfil"]
+    assert len(riesgo["iteraciones"]) == cfg_cartera["riesgo"]["max_iteraciones"] + 1
+
+
+@pytest.mark.skipif(not Path(pipeline.config_mod.cargar()["riesgo"]["rscript"]).exists(), reason="sin R")
+def test_puente_r_real(cfg_cartera, tmp_path):
+    """Integración con Rscript (sin red): métricas por activo, cartera y MERVAL."""
+    pesos = pd.DataFrame({"ticker": ["AAPL", "KO", "LIQUIDEZ"], "peso": [0.5, 0.3, 0.2]})
+    r = risk_r.run(pesos, _precios_usd(["AAPL", "KO"]), cfg_cartera, tmp_path / "r")
+    assert [a["Activo"] for a in r["activos"]] == ["AAPL", "KO", "LIQUIDEZ"]
+    assert r["pesos"] == pytest.approx({"AAPL": 0.5, "KO": 0.3, "LIQUIDEZ": 0.2})
+    vols = {a["Activo"]: a["Volatilidad_anualizada"] for a in r["activos"]}
+    assert 0 < r["cartera"]["Volatilidad_anualizada"] < max(vols.values())
+    assert r["merval"]["Volatilidad_anualizada"] > 0 and r["equity"][0]["Cartera"] == 1
