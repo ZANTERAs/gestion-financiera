@@ -16,11 +16,11 @@
 | 1. Leer repos + plan | ✅ plan aprobado (ver §4 y §5) |
 | 2. core/ + etapa 1 + tests | ✅ |
 | 3. Adaptadores etapas 2 y 3 | ✅ (incluye piso de WACC, §3.4) |
-| 4. Etapas 5 y 6 (cartera + riesgo en R) | ⏳ **siguiente** — no arrancado |
+| 4. Etapas 5 y 6 (cartera + riesgo en R) | ⏳ etapa 5 hecha (`portfolio/build.py`); **falta puente R / etapa 6** |
 | 5. Etapas 4a y 4b con caché de modelos | pendiente |
 | 6. Reporte, CLI completa, README | pendiente |
 
-Tests: `python -m pytest -q` → **43 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **48 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
@@ -193,7 +193,13 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
 - `pais_constitucion` agregada (domicilio Yahoo; VIST MX, CAAP LU, GLOB LU). Propuesta de `pais` operativo para todo el
   universo enviada al usuario, **sin aplicar** hasta su revisión; al aplicar, recalcular `prima_pendiente`.
 - PR #1: el usuario no puede auto-aprobar desde ZANTERAs (es el autor); se le sugirió aprobar desde ZANTERA o comentar.
-- PR #1: lo aprueba el usuario; **no mergear antes**. Después: submodule, etapa 3, tabla con detalle por modelo,
+- PR #1 aprobado y mergeado (main c110203 → pipeline-api b986b96); submodule actualizado.
+- pais operativo aplicado (ACN/MDT/TEAM/SHOP→US, PDD→CN, RIO→AU); prima 0 explícita para desarrollados
+  (US CA GB IE DE FR NL CH AU JP SE NO); prima_pendiente = 15 tickers (BR 8, CN 3, TW, ZA, UY 2).
+- Etapa 5: S = heat/100 y minmax(upside) renormalizados 0,5/0,5 (sin 4a). Topes duros 10%/30% (sector incluye
+  bloque local). Lo recortado → fila LIQUIDEZ con motivo, **sin redistribuir**. run.json: `liquidez {peso, motivo}`.
+  Corrida 2026-10-03: BP/CVX/TTE 8% c/u (Energía al 30% con PAMP), CRM 10%, local 20%, LIQUIDEZ 46%.
+  El usuario pidió ver weights.csv **antes** de seguir con el puente a R. Después: submodule, etapa 3, tabla con detalle por modelo,
   n_modelos y g_usado, y esperar OK para el paso 4.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
 - Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).

@@ -186,6 +186,28 @@ def etapa_3(cfg: Config, run_dir: Path) -> None:
     log.info("etapa 3 lista: pasan %s", ", ".join(df.loc[df.pasa, "ticker"]) or "ninguno")
 
 
+def candidatos(run_dir: Path, cfg: Config) -> pd.DataFrame:
+    """CEDEARs que pasaron la etapa 3, con heat, upside, sector y score S."""
+    from portfolio import build
+
+    val = schemas.VALUACION.validate(pd.read_parquet(run_dir / "valuation.parquet"))
+    heat = schemas.HEAT.validate(pd.read_parquet(run_dir / "heat_scores.parquet"))
+    c = val.loc[val.pasa, ["ticker", "upside"]].merge(heat[["ticker", "heat"]], on="ticker")
+    c["sector"] = c.ticker.map(cfg.universo.set_index("cedear")["sector"])
+    c["score"] = build.score(c, cfg) if len(c) else []
+    return c
+
+
+def etapa_5(cfg: Config, run_dir: Path) -> None:
+    """Construcción de cartera: escribe weights.csv (incluye la fila LIQUIDEZ)."""
+    from portfolio import build
+
+    pesos = build.construir(candidatos(run_dir, cfg), cfg)
+    pesos.to_csv(run_dir / "weights.csv", index=False, float_format="%.10g")
+    liq = pesos.set_index("ticker").loc[build.LIQUIDEZ]
+    actualizar_run(run_dir, liquidez={"peso": float(liq.peso), "motivo": liq.motivo})
+
+
 def _excluidos(run_dir: Path, etapa: str) -> dict[str, dict]:
     """Excluidos que registró `etapa` en run.json."""
     ruta = run_dir / "run.json"
@@ -197,7 +219,7 @@ def _excluidos(run_dir: Path, etapa: str) -> dict[str, dict]:
 
 def registro() -> dict[str, Callable[..., None]]:
     """Etapa → función. Las etapas pendientes todavía no están registradas."""
-    return {"1": etapa_1, "2": etapa_2, "3": etapa_3}
+    return {"1": etapa_1, "2": etapa_2, "3": etapa_3, "5": etapa_5}
 
 
 def etapas_a_correr(only: str | None, desde: str | None, fast: bool) -> list[str]:
