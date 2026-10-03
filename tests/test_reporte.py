@@ -1,0 +1,46 @@
+"""Etapa 7: el reporte se arma con las salidas de una corrida sintética (sin red, sin 4a/4b)."""
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pandas as pd
+
+import pipeline
+from report import build_report
+from tests.test_adapters import cache_sintetico  # noqa: F401  (fixture)
+
+
+def test_formato_local():
+    assert build_report.pct(-0.1234, 1, True) == "−12,3%"
+    assert build_report.num(1625.8) == "1.625,80"
+    assert build_report.es("upside mediana -70.7% bajo umbral; BA.C") == "upside mediana −70,7% bajo umbral; BA.C"
+
+
+def test_reporte_de_una_corrida_fast(cfg, cache_sintetico):  # noqa: F811
+    run_dir = cfg.ruta("runs") / "x"
+    pipeline.etapa_0(cfg, run_dir)
+    pipeline.etapa_2(cfg, run_dir)
+    pipeline.fundamentals(cfg, ["AAPL", "BAS.DE", "ROTO", "GGAL.BA"]).to_parquet(run_dir / "fundamentals.parquet")
+    pipeline.etapa_3(cfg, run_dir)
+    pipeline.etapa_5(cfg, run_dir, fast=True)
+    idx = pd.bdate_range("2024-01-01", periods=60)
+    pd.DataFrame({"ccl": np.linspace(1000, 1100, 60)}, index=idx).to_parquet(run_dir / "ccl.parquet")
+    eq = np.cumprod(1 + np.random.default_rng(0).normal(0, 0.01, (60, 3)), axis=0)
+    activos = ["GGAL", "AAPL"]
+    metr = {"Retorno_anualizado": 0.1, "Volatilidad_anualizada": 0.2, "Sharpe_anualizado": 0.3,
+            "Max_drawdown": -0.1, "VaR_hist_95": -0.02}
+    riesgo = {"periodo": {"desde": "2024-01-01", "hasta": "2024-03-22", "ruedas": 60}, "rf_anual": 0.045,
+              "activos": [{"Activo": a, **metr} for a in activos], "cartera": metr, "benchmark": metr, "merval": metr,
+              "correlaciones": [{"activo": a, "GGAL": 1.0 if a == "GGAL" else 0.3, "AAPL": 0.3 if a == "GGAL" else 1.0}
+                                for a in activos],
+              "equity": [{"fecha": f"{d:%Y-%m-%d}", "Cartera": e[0], "Benchmark": e[1], "MERVAL": e[2]}
+                         for d, e in zip(idx, eq)],
+              "perfil": {"nombre": "moderado", "vol_max": 0.25, "drawdown_max": -0.3}, "dentro_del_perfil": True,
+              "iteraciones": [{"vuelta": 0}]}
+    (run_dir / "risk.json").write_text(json.dumps(riesgo), encoding="utf-8")
+
+    pipeline.etapa_7(cfg, run_dir)
+    pdf = (run_dir / "report.pdf").read_bytes()
+    assert pdf.startswith(b"%PDF") and len(pdf) > 20_000
+    assert json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["reporte"] == "report.pdf"

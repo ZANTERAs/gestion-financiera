@@ -1,6 +1,81 @@
 # gestion-financiera
 
-> README completo (instalación, uso, diagrama) pendiente para el paso 6.
+Pipeline de gestión de cartera de CEDEARs (BYMA) que orquesta cinco repos propios como
+módulos: screening por heat score, valuación fundamental, pronóstico de retorno a 20 ruedas,
+timing a una semana, construcción de cartera con topes y riesgo/backtest en R. Todo en USD.
+
+> Proyecto educativo. **No es una recomendación de inversión.**
+
+## Diagrama
+
+```
+0 Config ─ config/config.yaml + config/universe.csv  (hash y commits de submodules → run.json)
+   │
+1 Ingesta ─ única etapa con red (yfinance) · caché parquet con TTL · CCL implícito · sector
+   │          → prices_usd.parquet, ccl.parquet, fundamentals.parquet
+2 Screening ─ Heat Finder sobre todo el universo                 → heat_scores.parquet
+   │
+3 Valuación ─ DCF / Graham / EV-EBITDA / DDM, mediana, upside ≥ 10%  → valuation.parquet
+   │          aprobados ordenados por prioridad → top 10 (run.json: top_pronostico)
+   ├─ 4a Pronóstico 20 ruedas (BiLSTM, reusa modelos < 4 semanas)  → forecast_20d.parquet
+   ├─ 4b Timing ~1 semana (LSTM horario, sólo EE.UU.)             → timing.parquet
+   │
+5 Cartera ─ S = 0,35·heat + 0,35·val + 0,30·pronóstico · topes 10% / 30% · bloque Panel Líder
+   │          → weights.csv (incluye LIQUIDEZ)
+6 Riesgo (R) ─ vol, Sharpe, drawdown, VaR, correlaciones vs benchmark 20/80
+   │          si excede el perfil → vuelve a 5 con topes × 0,8 (máx. 3)   → risk.json
+7 Reporte ─ report.pdf
+```
+
+Cada etapa lee las salidas de las anteriores en `runs/<fecha>/` y es re-ejecutable por separado.
+
+## Instalación
+
+**Python 3.10+** (probado con 3.13):
+
+```bash
+git clone --recurse-submodules https://github.com/ZANTERAs/gestion-financiera.git
+cd gestion-financiera
+pip install -r requirements.txt
+```
+
+Los cinco repos están como submodules en `vendor/`, en su rama `pipeline-api`
+(`git submodule update --init --recursive` si se clonó sin `--recurse-submodules`).
+
+**R 4.x** con `PerformanceAnalytics`, `xts`, `zoo` y `jsonlite` (más los paquetes del repo de
+riesgo; `Rscript vendor/risk_r/R/install_packages.R` los instala). Si `Rscript` no está en el
+PATH, poner la ruta completa en `config/config.yaml → riesgo.rscript`
+(ej. `C:/Program Files/R/R-4.6.1/bin/Rscript.exe`).
+
+## Uso
+
+```bash
+python pipeline.py                  # todas las etapas (la primera vez entrena 4a/4b: ~2 h en CPU)
+python pipeline.py --fast           # saltea 4a y 4b (S con heat y valuación); segundos con caché
+python pipeline.py --only 3         # una sola etapa, leyendo las salidas previas de runs/<fecha>/
+python pipeline.py --from 5         # desde una etapa hasta el final
+python pipeline.py --fecha 2026-10-03 --from 7   # rehacer el reporte de una corrida
+python pipeline.py -v               # logging DEBUG (incluye la salida de los repos y de R)
+python -m pytest -q                 # tests (sin red)
+```
+
+Ojo: `--fast` y una corrida completa del mismo día escriben en la misma carpeta
+`runs/<fecha>/`; `run.json → modo` y el encabezado del reporte dicen cuál fue.
+
+**Salidas** (`runs/<fecha>/`, git-ignored): `run.json` (config, hash, commits de submodules,
+modo, exclusiones con etapa y motivo, liquidez, riesgo), `prices_usd.parquet`, `ccl.parquet`,
+`fundamentals.parquet`, `heat_scores.parquet`, `valuation.parquet`, `forecast_20d.parquet`,
+`timing.parquet`, `weights.csv`, `risk.json`, `report.pdf`.
+
+## Reporte (etapa 7)
+
+`report.pdf` (A4 apaisado): resumen (CCL y fuente, primas país con fecha, embudo de tickers),
+cartera (pesos con S, motivo, alerta y entrada escalonada; gráficos por sector y bloque),
+detalle por ticker (modelos de valuación, mediana, upside, P(subvaluada) marcando si es
+imputada, heat, IC, conf, P50 a 20 ruedas y banda **con su cobertura histórica**), riesgo
+(cartera vs benchmark 20/80 vs MERVAL, curva de valor, drawdown y correlaciones, con la
+advertencia sobre el backtest), exclusiones, limitaciones, mejoras futuras y disclaimer.
+**Entrada escalonada** = 50% del peso ahora y 50% a la semana siguiente.
 
 ## Prima de riesgo país en el WACC (etapa 3)
 

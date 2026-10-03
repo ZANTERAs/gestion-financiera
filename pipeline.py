@@ -323,6 +323,14 @@ def etapa_6(cfg: Config, run_dir: Path, fast: bool = False) -> None:
                    riesgo={"dentro_del_perfil": dentro, "vueltas": len(iteraciones) - 1})
 
 
+def etapa_7(cfg: Config, run_dir: Path) -> None:
+    """Reporte PDF de la corrida (runs/<fecha>/report.pdf)."""
+    from report import build_report
+
+    ruta = build_report.construir(run_dir, cfg)
+    actualizar_run(run_dir, reporte=ruta.name)
+
+
 def _excluidos(run_dir: Path, etapa: str) -> dict[str, dict]:
     """Excluidos que registró `etapa` en run.json."""
     ruta = run_dir / "run.json"
@@ -334,7 +342,7 @@ def _excluidos(run_dir: Path, etapa: str) -> dict[str, dict]:
 
 def registro() -> dict[str, Callable[..., None]]:
     """Etapa → función. Las etapas pendientes todavía no están registradas."""
-    return {"1": etapa_1, "2": etapa_2, "3": etapa_3, "4a": etapa_4a, "4b": etapa_4b, "5": etapa_5, "6": etapa_6}
+    return {"1": etapa_1, "2": etapa_2, "3": etapa_3, "4a": etapa_4a, "4b": etapa_4b, "5": etapa_5, "6": etapa_6, "7": etapa_7}
 
 
 def etapas_a_correr(only: str | None, desde: str | None, fast: bool) -> list[str]:
@@ -365,6 +373,7 @@ def main(argv: list[str] | None = None) -> None:
     cfg = config_mod.cargar(a.config)
     run_dir = cfg.ruta("runs") / a.fecha
     etapa_0(cfg, run_dir)
+    actualizar_run(run_dir, modo="fast (sin 4a/4b)" if a.fast else "completo")
     funcs = registro()
     for e in etapas_a_correr(a.only, a.desde, a.fast):
         if e not in funcs:

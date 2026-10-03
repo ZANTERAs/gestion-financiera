@@ -18,9 +18,9 @@
 | 3. Adaptadores etapas 2 y 3 | ✅ (incluye piso de WACC, §3.4) |
 | 4. Etapas 5 y 6 (cartera + riesgo en R) | ✅ (falta OK del usuario sobre resultados) |
 | 5. Etapas 4a y 4b con caché de modelos | ✅ (corrida real 2026-10-03; falta OK del usuario) |
-| 6. Reporte, CLI completa, README | pendiente |
+| 6. Reporte, CLI completa, README | ✅ report.pdf + README completo (falta OK del usuario) |
 
-Tests: `python -m pytest -q` → **74 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **79 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
@@ -226,7 +226,13 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
   c/u); el proceso de fondo murió por el límite de 2 h en 4b; reanudado con `--from 4a`: 4a reusada 11 s, 4b 13,5 min,
   5+6 5 s. Total de pared ~2h14m. Con modelos < 4 semanas, una corrida completa debería tardar minutos.
   Resultado: liquidez 2,6%; entrada_escalonada en GLOB, BP, CAAP; SHEL IC < 0 → conf 0. Coverage WF de P10–P90 bajo
-  (ADBE 59%, ACN 56%, GLOB 59% vs 80% ideal): bandas angostas — mencionado al usuario. Después: submodule, etapa 3, tabla con detalle por modelo,
+  (ADBE 59%, ACN 56%, GLOB 59% vs 80% ideal): bandas angostas — mencionado al usuario.
+- Paso 6 (2026-10-03): GLOB/MBG IC 0.117 = casualidad (0.116996 vs 0.117292, folds distintos). 4a escalonada:
+  `planificar()` + `max_reentrenos_por_corrida: 3` (sin modelo primero, después vencidos más viejos; el resto usa el
+  anterior con `vencido=True`). report/build_report.py (reportlab + matplotlib, paleta de la skill dataviz validada):
+  10 páginas; etapa 7 registrada; run.json guarda `modo` y `reporte`. `--fast` completo: 9 s con caché.
+  OJO: --fast y una corrida completa del mismo día comparten runs/<fecha>/ (se restauró con --from 5).
+  Trampa del entorno: en heredocs de Bash `\` llega como `\` a Python → usar Write/Edit para regex con backrefs. Después: submodule, etapa 3, tabla con detalle por modelo,
   n_modelos y g_usado, y esperar OK para el paso 4.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
 - Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).
