@@ -38,9 +38,15 @@ valuacion:
   wacc_min: 0.07             # piso absoluto: wacc_usado = max(auto_wacc + prima_pais, wacc_min)
   dcf_margen_min: 0.03       # si wacc_usado - crecimiento terminal < margen, el DCF no aplica
   prima_pais:                # prima de riesgo país sumada al WACC según universe.csv:pais (país donde opera)
-    # valor en decimales; la etapa 3 avisa si fecha tiene > 30 días y falla si valor está vacío.
+    # valor en decimales; la etapa 3 avisa si fecha supera vence_dias (default 30) y falla si valor está vacío.
     # ojo YAML: citar claves como "NO" (Noruega), si no se leen como false
-    AR: {valor: 0.0650, fecha: 2026-10-02, fuente: "JP Morgan EMBI"}
+    # vence_dias: antigüedad máxima antes del warning (AR diario → 30; Damodaran 1-2 veces por año → 365)
+    AR: {valor: 0.0650, fecha: 2026-10-02, fuente: "JP Morgan EMBI, cierre diario vía Ámbito", vence_dias: 30}
+    BR: {valor: 0.0213, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
+    ZA: {valor: 0.0256, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
+    CN: {valor: 0.0060, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
+    TW: {valor: 0.0051, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
+    UY: {valor: 0.0136, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
     # mercados desarrollados: prima 0 explícita (sin fecha: no vence)
     US: {valor: 0.0, fuente: "mercado desarrollado"}
     CA: {valor: 0.0, fuente: "mercado desarrollado"}
@@ -79,6 +85,8 @@ riesgo:
     moderado:    {vol_max: 0.25, drawdown_max: -0.30}
     agresivo:    {vol_max: 0.35, drawdown_max: -0.45}
   anios_backtest: 3
+  rf_anual: 0.045            # tasa libre de riesgo para el Sharpe (misma que el repo de valuación)
+  benchmark_global: SPY      # benchmark = peso_total_local · MERVAL + (1 − peso_total_local) · SPY; MERVAL solo, informativo
   max_iteraciones: 3
   factor_endurecer: 0.8      # topes × factor en cada re-iteración
   rscript: "C:/Program Files/R/R-4.6.1/bin/Rscript.exe"

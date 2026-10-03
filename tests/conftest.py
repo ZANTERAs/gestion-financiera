@@ -87,11 +87,11 @@ def cfg(tmp_path) -> config_mod.Config:
     raw["rutas"] = {"cache": "cache", "runs": "runs", "universo": "universe.csv"}
     raw["ingesta"].update(mercado=["SPY"], etfs_sector=["XLK"], hilos=2)
     pd.DataFrame(
-        [["AAPL", "AAPL", 20, "Tecnologia", "cedear", "US", "US", False, False],
+        [["AAPL", "AAPL", 20, None, "cedear", "US", "US", False, False],
          ["BAS", "BAS.DE", 10, "Europa", "cedear", "DE", "DE", False, False],
-         ["ROTO", "ROTO", 1, "Tecnologia", "cedear", "AR", "AR", False, False],
-         ["GGAL", "GGAL.BA", 1, "Finanzas", "local", "AR", "AR", True, False]],
-        columns=["cedear", "underlying", "ratio", "sector", "tipo", "pais", "pais_constitucion", "ratio_verificado", "prima_pendiente"],
+         ["ROTO", "ROTO", 1, None, "cedear", "AR", "AR", False, False],
+         ["GGAL", "GGAL.BA", 1, None, "local", "AR", "AR", True, False]],
+        columns=["cedear", "underlying", "ratio", "region", "tipo", "pais", "pais_constitucion", "ratio_verificado", "prima_pendiente"],
     ).to_csv(tmp_path / "universe.csv", index=False)
     (tmp_path / "config.yaml").write_text(yaml.safe_dump(raw), encoding="utf-8")
     return config_mod.cargar(tmp_path / "config.yaml", raiz=tmp_path)

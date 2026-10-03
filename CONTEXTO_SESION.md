@@ -20,7 +20,7 @@
 | 5. Etapas 4a y 4b con caché de modelos | pendiente |
 | 6. Reporte, CLI completa, README | pendiente |
 
-Tests: `python -m pytest -q` → **53 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **57 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
@@ -207,7 +207,14 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
   constante 1), corre `R/run_pipeline.R` con `PPL_DIR` (submodule risk_r pipeline-api 605a30a; una sola variable en vez de
   las 3 del plan). Loop: si vol > vol_max o dd < drawdown_max → topes × 0,8, hasta max_iteraciones vueltas (1 + 3).
   **El endurecimiento sólo afecta al bloque CEDEAR** (el local queda fijo; si no, GGAL 7% rompe el tope 6,4% en la 2ª vuelta).
-  Corrida 2026-10-03: vuelta 0 dentro del perfil moderado (vol 18,1%, dd −23,3%); MERVAL USD +35%/año. Después: submodule, etapa 3, tabla con detalle por modelo,
+  Corrida 2026-10-03: vuelta 0 dentro del perfil moderado (vol 18,1%, dd −23,3%); MERVAL USD +35%/año.
+- 2026-10-03 (decisiones): top 10 en cartera confirmado. Sector = Yahoo `info["sector"]` en `fundamentals.parquet`
+  (etapa 1); `universe.csv` ahora tiene `region` (LatAm/Europa) en vez de `sector`. Primas Damodaran (BR ZA CN TW UY,
+  vence 365 d) + AR (30 d) → prima_pendiente = 0 tickers; regla dura etapa 5: pendiente → peso 0. P sin MC = 0,5 +
+  `p_imputada`. Etapa 6: rf 4,5% (`PPL_RF_ANUAL`), benchmark 20% MERVAL + 80% SPY (`BENCHMARK`, rebalanceo diario),
+  MERVAL informativo, correlación sin series constantes. weights.csv con columna `alerta` (upside > 100% y peso > 0).
+  Corrida: top 10 ADBE GLOB MBG BP BBAS3 CAAP ACN SUZB3 SHEL TTE; liquidez 0,9%; cartera +4,0%/año vs benchmark +26,9%.
+  **Siguiente: paso 5 (4a/4b), esperar OK.** Yahoo pone PAMP en Industrials (avisado al usuario). Después: submodule, etapa 3, tabla con detalle por modelo,
   n_modelos y g_usado, y esperar OK para el paso 4.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
 - Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).

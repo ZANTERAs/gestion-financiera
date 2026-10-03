@@ -31,7 +31,7 @@ def primas_vigentes(v_cfg: dict, hoy: date | None = None) -> dict[str, float]:
 
     Raises:
         ValueError: si alguna prima no tiene valor cargado.
-    Avisa con warning si la fecha tiene más de PRIMA_MAX_DIAS días.
+    Avisa con warning si la fecha supera `vence_dias` de la entrada (default PRIMA_MAX_DIAS).
     """
     hoy = hoy or date.today()
     primas = {}
@@ -40,9 +40,10 @@ def primas_vigentes(v_cfg: dict, hoy: date | None = None) -> dict[str, float]:
         if p.get("valor") is None:
             raise ValueError(f"prima_pais[{pais}] sin valor en config.yaml")
         fecha = pd.Timestamp(p.get("fecha")).date() if p.get("fecha") else None
-        if float(p["valor"]) != 0 and (fecha is None or (hoy - fecha).days > PRIMA_MAX_DIAS):  # prima 0 no vence
+        vence = p.get("vence_dias", PRIMA_MAX_DIAS)
+        if float(p["valor"]) != 0 and (fecha is None or (hoy - fecha).days > vence):  # prima 0 no vence
             log.warning("prima_pais[%s] = %s con fecha %s (> %d días): actualizarla",
-                        pais, p["valor"], fecha or "s/d", PRIMA_MAX_DIAS)
+                        pais, p["valor"], fecha or "s/d", vence)
         primas[pais] = float(p["valor"])
     return primas
 
@@ -100,7 +101,9 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
         "wacc_ajustado": abs(wacc_usado - wacc_auto) > 1e-12, "dcf_aplica": v["dcf_val"] is not None,
         "mc_p10": mc and mc["p10"], "mc_p50": mc and mc["p50"], "mc_p90": mc and mc["p90"],
         "upside": comp / precio - 1 if comp and precio else np.nan,
-        "p_subvaluada": float(np.mean(mc["iv"] > precio)) if mc and precio else np.nan,
+        # Sin Monte Carlo (DCF no aplicable) P se imputa neutra (0,5) y queda marcada.
+        "p_subvaluada": float(np.mean(mc["iv"] > precio)) if mc and precio else 0.5,
+        "p_imputada": not (mc and precio),
     }
 
     moneda, moneda_estados = info.get("currency") or "USD", info.get("financialCurrency")
@@ -141,10 +144,10 @@ def run(tickers: list[str], cfg: Config) -> pd.DataFrame:
         except Exception as e:
             log.warning("valuación de %s falló: %s", t, e)
             filas.append({"ticker": t, "underlying": cfg.underlying(t), "pasa": False,
-                          "wacc_ajustado": False, "dcf_aplica": False, "motivo": f"error: {type(e).__name__}: {e}"})
+                          "wacc_ajustado": False, "dcf_aplica": False, "p_imputada": False, "motivo": f"error: {type(e).__name__}: {e}"})
     out = pd.DataFrame(filas).reindex(columns=[
         "ticker", "underlying", "as_of", *MONETARIAS, "n_modelos", "wacc_auto", "wacc_usado", "g_usado", "wacc_ajustado",
-        "dcf_aplica", "cierre_estados", "upside", "p_subvaluada", "pasa", "motivo"])
+        "dcf_aplica", "cierre_estados", "upside", "p_subvaluada", "p_imputada", "pasa", "motivo"])
     flotantes = MONETARIAS + ["wacc_auto", "wacc_usado", "g_usado", "upside", "p_subvaluada"]
     out["cierre_estados"] = pd.to_datetime(out["cierre_estados"])
     out["n_modelos"] = out["n_modelos"].fillna(0).astype(int)

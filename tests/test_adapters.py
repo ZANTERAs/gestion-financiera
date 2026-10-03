@@ -125,6 +125,7 @@ def test_etapas_2_y_3_registran_excluidos_por_etapa(cfg, cache_sintetico):
 
     pipeline.etapa_2(cfg, run_dir)
     assert set(pd.read_parquet(run_dir / "heat_scores.parquet").ticker) == {"AAPL", "BAS"}
+    pipeline.fundamentals(cfg, ["AAPL", "BAS.DE", "ROTO"]).to_parquet(run_dir / "fundamentals.parquet")
     pipeline.etapa_3(cfg, run_dir)
     run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert run["excluidos"]["BAS"]["etapa"] == "3"
@@ -172,6 +173,7 @@ def test_wacc_cerca_del_crecimiento_terminal_anula_el_dcf(cfg, cache_sintetico):
     fila = valuation.valuar_uno("AAPL", cfg)
     assert fila["wacc_usado"] - fa.TERMINAL_GROWTH < 0.03
     assert not fila["dcf_aplica"] and fila["dcf"] is None and fila["mc_p50"] is None
+    assert fila["p_subvaluada"] == 0.5 and fila["p_imputada"]           # sin Monte Carlo → P neutra
     restantes = [m for m in (fila["graham"], fila["ddm"], fila["ev_ebitda"]) if m is not None]
     assert fila["composite_media"] == pytest.approx(sum(restantes) / len(restantes))
 
@@ -201,6 +203,11 @@ def test_prima_pais_vieja_avisa(caplog):
     caplog.clear()
     assert valuation.primas_vigentes({"prima_pais": {"US": {"valor": 0.0}}}) == {"US": 0.0}
     assert "actualizarla" not in caplog.text            # prima 0 de mercado desarrollado no vence
+    damodaran = {"prima_pais": {"BR": {"valor": 0.02, "fecha": "2026-01-05", "vence_dias": 365}}}
+    valuation.primas_vigentes(damodaran, hoy=date(2026, 10, 3))         # 271 días < 365
+    assert "actualizarla" not in caplog.text
+    valuation.primas_vigentes(damodaran, hoy=date(2027, 1, 6))          # 366 días
+    assert "actualizarla" in caplog.text
 
 
 # ── tope de crecimiento y antigüedad de estados ───────────────────────────────

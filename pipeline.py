@@ -108,6 +108,26 @@ def precios_usd(cfg: Config, cierres: pd.DataFrame, monedas: dict[str, str]) -> 
     return schemas.PRECIOS_USD.validate(tabla), ccl
 
 
+def fundamentals(cfg: Config, unders: list[str]) -> pd.DataFrame:
+    """Sector de Yahoo (`info["sector"]`) por símbolo BYMA, desde la caché de info."""
+    filas = []
+    for fila in cfg.universo[cfg.universo.underlying.isin(unders)].itertuples():
+        try:
+            sector = data.cargar_info(fila.underlying, cfg.ruta("cache")).get("sector")
+        except FileNotFoundError:
+            continue                           # sin info: la etapa 1 ya lo excluye
+        if not sector:
+            log.warning("%s sin sector en Yahoo; se usa 'Sin sector'", fila.cedear)
+        filas.append({"ticker": fila.cedear, "underlying": fila.underlying, "sector": sector or "Sin sector"})
+    return schemas.FUNDAMENTALS.validate(pd.DataFrame(filas, columns=["ticker", "underlying", "sector"]))
+
+
+def sectores(run_dir: Path) -> pd.Series:
+    """ticker → sector de Yahoo, de fundamentals.parquet (etapa 1)."""
+    f = schemas.FUNDAMENTALS.validate(pd.read_parquet(run_dir / "fundamentals.parquet"))
+    return f.set_index("ticker")["sector"]
+
+
 def etapa_1(cfg: Config, run_dir: Path, fast: bool = False) -> None:
     """Ingesta: única etapa con red. Llena la caché y escribe prices_usd/ccl del día."""
     cache, ing = cfg.ruta("cache"), cfg["ingesta"]
@@ -144,6 +164,7 @@ def etapa_1(cfg: Config, run_dir: Path, fast: bool = False) -> None:
     tabla, ccl = precios_usd(cfg, data.cierres(diarios, cache), monedas)
     tabla.to_parquet(run_dir / "prices_usd.parquet")
     ccl.to_frame().to_parquet(run_dir / "ccl.parquet")
+    fundamentals(cfg, unders).to_parquet(run_dir / "fundamentals.parquet")
 
     excluidos = {}
     for fila in u.itertuples():
@@ -178,8 +199,9 @@ def aprobados(run_dir: Path, cfg: Config) -> pd.DataFrame:
 
     val = schemas.VALUACION.validate(pd.read_parquet(run_dir / "valuation.parquet"))
     heat = schemas.HEAT.validate(pd.read_parquet(run_dir / "heat_scores.parquet"))
-    c = val.loc[val.pasa, ["ticker", "upside", "p_subvaluada"]].merge(heat[["ticker", "heat"]], on="ticker")
-    c["sector"] = c.ticker.map(cfg.universo.set_index("cedear")["sector"])
+    c = val.loc[val.pasa, ["ticker", "upside", "p_subvaluada", "p_imputada"]].merge(heat[["ticker", "heat"]], on="ticker")
+    c["sector"] = c.ticker.map(sectores(run_dir))
+    c["prima_pendiente"] = c.ticker.map(cfg.universo.set_index("cedear")["prima_pendiente"])
     c["prioridad"] = build.prioridad(c) if len(c) else []
     c["score"] = build.score(c, cfg) if len(c) else []
     return c.sort_values("prioridad", ascending=False, ignore_index=True)
@@ -213,7 +235,7 @@ def etapa_5(cfg: Config, run_dir: Path) -> None:
     """Construcción de cartera: escribe weights.csv (incluye la fila LIQUIDEZ)."""
     from portfolio import build
 
-    pesos = build.construir(candidatos(run_dir, cfg), cfg)
+    pesos = build.construir(candidatos(run_dir, cfg), cfg, sectores(run_dir))
     pesos.to_csv(run_dir / "weights.csv", index=False, float_format="%.10g")
     liq = pesos.set_index("ticker").loc[build.LIQUIDEZ]
     actualizar_run(run_dir, liquidez={"peso": float(liq.peso), "motivo": liq.motivo})
@@ -230,12 +252,12 @@ def etapa_6(cfg: Config, run_dir: Path) -> None:
 
     r, c = cfg["riesgo"], cfg["cartera"]
     perfil = r["perfiles"][r["perfil"]]
-    cands = candidatos(run_dir, cfg)
+    cands, sector = candidatos(run_dir, cfg), sectores(run_dir)
     precios = pd.read_parquet(run_dir / "prices_usd.parquet")
     tope_activo, tope_sector = c["tope_activo"], c["tope_sector"]
     iteraciones = []
     for vuelta in range(r["max_iteraciones"] + 1):
-        pesos = build.construir(cands, cfg, tope_activo, tope_sector)
+        pesos = build.construir(cands, cfg, sector, tope_activo, tope_sector)
         riesgo = risk_r.run(pesos, precios, cfg, run_dir / "riesgo")
         vol, dd = riesgo["cartera"]["Volatilidad_anualizada"], riesgo["cartera"]["Max_drawdown"]
         dentro = vol <= perfil["vol_max"] and dd >= perfil["drawdown_max"]

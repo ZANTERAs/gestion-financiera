@@ -9,7 +9,7 @@ UNIVERSO = DataFrameSchema(
         "cedear": Column(str, unique=True),
         "underlying": Column(str, unique=True),
         "ratio": Column(float, Check.gt(0), coerce=True),
-        "sector": Column(str),
+        "region": Column(str, Check.isin(["LatAm", "Europa"]), nullable=True),  # informativa; el sector sale de Yahoo
         "tipo": Column(str, Check.isin(["cedear", "local"])),
         "pais": Column(str, Check.str_length(2, 2)),               # país donde opera (define la prima)
         "pais_constitucion": Column(str, Check.str_length(2, 2)),  # domicilio según Yahoo, trazabilidad
@@ -62,6 +62,15 @@ HEAT = DataFrameSchema(
     strict=True,
 )
 
+FUNDAMENTALS = DataFrameSchema(
+    {
+        "ticker": Column(str, unique=True),
+        "underlying": Column(str),
+        "sector": Column(str),                 # info["sector"] de Yahoo (11 sectores, nombres de Yahoo)
+    },
+    strict=True,
+)
+
 VALUACION = DataFrameSchema(
     {
         **_BASE,
@@ -76,6 +85,7 @@ VALUACION = DataFrameSchema(
         "dcf_aplica": Column(bool),
         "upside": Column(float, Check.ge(-1), nullable=True),
         "p_subvaluada": Column(float, Check.in_range(0, 1), nullable=True),
+        "p_imputada": Column(bool),            # sin Monte Carlo → P = 0,5 (neutro)
         "pasa": Column(bool),
         "motivo": Column(str, nullable=True),
     },

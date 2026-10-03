@@ -16,9 +16,9 @@ EPS = 1e-9
 def componente_valuacion(cands: pd.DataFrame) -> pd.Series:
     """clip(upside_mediana, 0, 1) × P(subvaluada), en escala absoluta (no depende de otros candidatos).
 
-    Sin Monte Carlo (DCF no aplicable) P es NaN y el componente vale 0: sin confianza medible.
+    Sin Monte Carlo la etapa 3 ya imputa P = 0,5 (p_imputada).
     """
-    return cands["upside"].clip(0, 1) * cands["p_subvaluada"].fillna(0)
+    return cands["upside"].clip(0, 1) * cands["p_subvaluada"]
 
 
 def prioridad(cands: pd.DataFrame) -> pd.Series:
@@ -37,36 +37,43 @@ def score(cands: pd.DataFrame, cfg: Config) -> pd.Series:
     return (w_heat * cands["heat"] / 100 + w_val * componente_valuacion(cands)) / (w_heat + w_val)
 
 
-def construir(cands: pd.DataFrame, cfg: Config, tope_activo: float | None = None,
+UPSIDE_REVISAR = 1.0   # upside > 100% con peso > 0 → alerta "revisar manualmente" (no excluye)
+
+
+def construir(cands: pd.DataFrame, cfg: Config, sectores: pd.Series, tope_activo: float | None = None,
               tope_sector: float | None = None) -> pd.DataFrame:
     """Arma los pesos de la cartera.
 
     Args:
-        cands: CEDEARs aprobados con columnas ticker, sector y score (S ≥ 0).
+        cands: CEDEARs aprobados con ticker, sector, score (S ≥ 0) y, opcionales,
+            prima_pendiente (regla dura: peso 0) y upside (alerta > 100%).
+        sectores: ticker → sector de Yahoo, para ubicar el bloque local en el tope de sector.
         tope_activo, tope_sector: topes duros; por defecto los de config (la etapa 6
             los pasa endurecidos). El bloque local es fijo por config (validado contra el
             tope_activo de config) y no se endurece; sí cuenta para el tope de sector.
 
     Returns:
         DataFrame ticker, bloque (local|cedear|liquidez), sector, score, peso_objetivo,
-        peso, motivo. Lo que los topes no dejan asignar queda en la fila LIQUIDEZ, sin
+        peso, motivo, alerta. Lo que los topes no dejan asignar queda en la fila LIQUIDEZ, sin
         redistribuir; los pesos suman 1.
     """
     c = cfg["cartera"]
     tope_activo = c["tope_activo"] if tope_activo is None else tope_activo
     tope_sector = c["tope_sector"] if tope_sector is None else tope_sector
-    sectores = cfg.universo.set_index("cedear")["sector"]
 
     local = pd.DataFrame({"ticker": list(c["bloque_local"]["pesos"])})
     local["peso"] = local.ticker.map(c["bloque_local"]["pesos"]) * c["bloque_local"]["peso_total"]
     local = local.assign(bloque="local", sector=local.ticker.map(sectores), score=float("nan"),
                          peso_objetivo=local.peso, motivo="")
 
-    ced = cands[["ticker", "sector", "score"]].copy()
+    ced = cands.reindex(columns=["ticker", "sector", "score", "prima_pendiente", "upside"]).copy()
+    pendiente = ced.prima_pendiente.eq(True)   # regla dura: sin prima país no hay peso
+    elegible = ced.score.where(~pendiente, 0.0)
     presupuesto = 1 - c["bloque_local"]["peso_total"]
-    ced["peso_objetivo"] = presupuesto * ced.score / ced.score.sum() if ced.score.sum() > 0 else 0.0
+    ced["peso_objetivo"] = presupuesto * elegible / elegible.sum() if elegible.sum() > 0 else 0.0
     ced["peso"] = ced.peso_objetivo.clip(upper=tope_activo)
     ced["motivo"] = ["tope activo" if o > tope_activo + EPS else "" for o in ced.peso_objetivo]
+    ced.loc[pendiente, "motivo"] = "prima país pendiente"
     recorte = {"tope activo": float((ced.peso_objetivo - ced.peso).sum())}
 
     local_sector = local.groupby("sector").peso.sum()
@@ -89,8 +96,10 @@ def construir(cands: pd.DataFrame, cfg: Config, tope_activo: float | None = None
         motivo = "; ".join(f"{k} {v:.1%}" for k, v in recorte.items() if v > EPS)
     liq = pd.DataFrame([{"ticker": LIQUIDEZ, "bloque": "liquidez", "sector": "", "score": float("nan"),
                          "peso_objetivo": 0.0, "peso": liquidez, "motivo": motivo}])
-    out = pd.concat([local, ced.assign(bloque="cedear"), liq], ignore_index=True)[
-        ["ticker", "bloque", "sector", "score", "peso_objetivo", "peso", "motivo"]]
+    ced["alerta"] = ["revisar manualmente: upside > 100%" if u > UPSIDE_REVISAR and w > EPS else ""
+                     for u, w in zip(ced.upside.fillna(0), ced.peso)]
+    out = pd.concat([local.assign(alerta=""), ced.assign(bloque="cedear"), liq.assign(alerta="")],
+                    ignore_index=True)[["ticker", "bloque", "sector", "score", "peso_objetivo", "peso", "motivo", "alerta"]]
 
     # invariantes: suma 1 y topes duros
     activos = out[out.bloque != "liquidez"]

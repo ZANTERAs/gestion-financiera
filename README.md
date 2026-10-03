@@ -8,18 +8,26 @@
 
 - **`pais` es el país donde la empresa opera, no donde está constituida.** Ejemplos:
   VIST y CAAP → `AR` (constituidas en MX/LU, operan en Argentina); GLOB → `US` (sin prima AR).
-- Las primas se cargan en `config/config.yaml` con fecha y fuente:
+- Las primas se cargan en `config/config.yaml` con valor (decimales), fecha, fuente y vencimiento:
   ```yaml
   prima_pais:
-    AR: {valor: 0.0650, fecha: 2026-10-02, fuente: "JP Morgan EMBI"}   # EMBI en decimales
+    AR: {valor: 0.0650, fecha: 2026-10-02, fuente: "JP Morgan EMBI, cierre diario vía Ámbito", vence_dias: 30}
+    BR: {valor: 0.0213, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
   ```
-  La etapa 3 **falla** si `valor` está vacío y **avisa** si `fecha` tiene más de 30 días.
-- Mercados desarrollados (US, CA, GB, IE, DE, FR, NL, CH, AU, JP, SE, NO) llevan **prima 0
-  explícita** en config (sin fecha: no vence).
+  La etapa 3 **falla** si `valor` está vacío y **avisa** si `fecha` supera `vence_dias`.
+- **Fuentes, una por país y siempre la misma**, para que la serie sea comparable semana a semana:
+  - **AR:** EMBI de JP Morgan (cierre diario, vía Ámbito); vence a los 30 días.
+  - **BR, ZA, CN, TW, UY:** tabla de Damodaran (NYU Stern), columna "Adj. Default Spread",
+    actualización 2026-01-05; vence a los 365 días (se publica una o dos veces por año).
+  - **Mercados desarrollados** (US, CA, GB, IE, DE, FR, NL, CH, AU, JP, SE, NO): prima 0
+    explícita, sin fecha (no vence).
+- **Ojo: AR y el resto son medidas parecidas pero no idénticas.** El EMBI es un spread de
+  mercado diario sobre bonos soberanos en USD; el "Adj. Default Spread" de Damodaran es un spread
+  de default derivado del rating soberano (ajustado), que se mueve sólo cuando se actualiza la tabla.
 - `prima_pendiente = True` en `config/universe.csv` marca a quien va **sin prima porque su país
-  no tiene prima cargada**: hoy BR, CN, TW, ZA y UY (MELI y ARCO, que operan en varios países).
-  El reporte las señala si quedan con peso > 0. Un test verifica que la marca coincide con
-  "país sin prima en config".
+  no tiene prima cargada** (hoy ninguno). **Regla dura de la etapa 5:** un ticker con
+  `prima_pendiente` no recibe peso (`motivo: prima país pendiente` en `weights.csv`). Un test
+  verifica que la marca coincide con "país sin prima en config".
 
 ## Embudo
 
@@ -28,11 +36,25 @@
    contra la mediana de los modelos válidos. P(subvaluada) no es una vía para pasar.
 3. Los aprobados se ordenan por **prioridad = 0,5 · heat/100 + 0,5 · componente de valuación**,
    con `componente de valuación = clip(upside, 0, 1) × P(subvaluada)` (escala absoluta; sin
-   Monte Carlo, P = 0). Sólo el **top `screening.top_n_pronostico` (10)** pasa a las etapas 4a/4b
+   Monte Carlo, P = 0,5 neutra y `p_imputada = True` en `valuation.parquet`). Sólo el **top `screening.top_n_pronostico` (10)** pasa a las etapas 4a/4b
    y a la cartera; el resto queda en `run.json` con motivo.
 4. **Etapa 5:** pesos proporcionales al score S (mismos componentes; con 4a se suma P50·conf),
    topes duros de 10% por activo y 30% por sector (incluido el bloque Panel Líder). Lo que los
    topes no dejan asignar queda en la fila `LIQUIDEZ` de `weights.csv`, sin redistribuir.
+   Los CEDEARs con upside > 100% y peso > 0 llevan `alerta: revisar manualmente` (no se excluyen).
+5. **Etapa 6 (R):** métricas de riesgo y backtest de 3 años en USD contra un **benchmark
+   compuesto** `peso_total_local · MERVAL + (1 − peso_total_local) · SPY` (hoy 20/80; el MERVAL
+   solo queda como serie informativa). Sharpe con `rf = riesgo.rf_anual` (4,5%). La liquidez entra
+   a retorno 0 y queda fuera de la matriz de correlación. Si la cartera excede el perfil de
+   riesgo, se rearma con topes × 0,8 (sólo el bloque CEDEAR) hasta 3 veces.
+
+## Sector y región
+
+- **Sector:** `info["sector"]` de Yahoo, leído en la etapa 1 y guardado en
+  `runs/<fecha>/fundamentals.parquet`. Es la clasificación de Yahoo (11 sectores con nombres
+  propios: "Financial Services", "Consumer Cyclical", "Basic Materials"…), parecida a GICS
+  pero no idéntica. El tope de 30% por sector se aplica sobre este campo, contando el bloque local.
+- **Región:** columna `region` de `universe.csv` (LatAm / Europa), informativa; no tiene tope.
 
 ## Otras reglas de la etapa 3 (adaptador, no el repo de valuación)
 
@@ -49,6 +71,8 @@
 
 ## Limitaciones conocidas
 
+- **Liquidez a 0 con rf 4,5%:** en el backtest la liquidez rinde 0 en USD, pero el Sharpe descuenta
+  4,5%; una cartera con mucha liquidez queda penalizada frente a una que la invirtiera a la tasa libre.
 - **Kd sin spread de crédito:** el repo de valuación toma `Kd = tasa libre de riesgo (4,5%)` para
   todas las empresas; una empresa endeudada o de peor calificación queda con un WACC subestimado.
 - **Prima país en el WACC:** se suma al WACC ya mezclado. Al despejar `Ke` del WACC para el DDM,

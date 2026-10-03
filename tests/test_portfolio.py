@@ -8,16 +8,19 @@ import pytest
 
 from portfolio import build
 
-LOCALES = [("GGAL", "Finanzas"), ("PAMP", "Energia"), ("TXAR", "Industria"), ("LOMA", "Industria")]
-CEDEARS = [("XOM", "Energia"), ("CVX", "Energia"), ("BP", "Energia"), ("TTE", "Energia"),
-           ("AAPL", "Tecnologia"), ("MSFT", "Tecnologia"), ("JPM", "Finanzas"), ("KO", "Consumo")]
+# Sectores con nombres de Yahoo. PAMP va en Energy a propósito (Yahoo hoy dice Industrials)
+# para probar que el bloque local cuenta en el tope de sector.
+LOCALES = [("GGAL", "Financial Services"), ("PAMP", "Energy"), ("TXAR", "Basic Materials"), ("LOMA", "Basic Materials")]
+CEDEARS = [("XOM", "Energy"), ("CVX", "Energy"), ("BP", "Energy"), ("TTE", "Energy"),
+           ("AAPL", "Technology"), ("MSFT", "Technology"), ("JPM", "Financial Services"), ("KO", "Consumer Defensive")]
+SECTORES = pd.Series(dict(LOCALES + CEDEARS))
 
 
 @pytest.fixture
 def cfg_cartera(cfg):
     """Config real (bloque local 20%, topes 10%/30%) con un universo que incluye los locales."""
-    filas = [[t, t, 1, s, "cedear", "US", "US", False, False] for t, s in CEDEARS]
-    filas += [[t, f"{t}.BA", 1, s, "local", "AR", "AR", True, False] for t, s in LOCALES]
+    filas = [[t, t, 1, None, "cedear", "US", "US", False, False] for t, _ in CEDEARS]
+    filas += [[t, f"{t}.BA", 1, None, "local", "AR", "AR", True, False] for t, _ in LOCALES]
     uni = pd.DataFrame(filas, columns=cfg.universo.columns)
     return dataclasses.replace(cfg, universo=uni)
 
@@ -39,17 +42,17 @@ def _chequear(w: pd.DataFrame, cfg) -> None:
 
 def test_suma_1_y_topes_con_sector_cargado(cfg_cartera):
     # 4 de Energía + PAMP (6% local en Energía) → el sector se recorta a 30%
-    w = build.construir(_cands([t for t, _ in CEDEARS], [3, 3, 2, 2, 1, 1, 1, 1]), cfg_cartera)
+    w = build.construir(_cands([t for t, _ in CEDEARS], [3, 3, 2, 2, 1, 1, 1, 1]), cfg_cartera, SECTORES)
     _chequear(w, cfg_cartera)
     por_sector = w[w.bloque != "liquidez"].groupby("sector").peso.sum()
-    assert por_sector["Energia"] == pytest.approx(0.30)
+    assert por_sector["Energy"] == pytest.approx(0.30)
     assert (w.peso <= w.peso_objetivo + 1e-12)[w.bloque == "cedear"].all()   # nunca se redistribuye
     liq = w.set_index("ticker").loc[build.LIQUIDEZ]
-    assert liq.peso > 0 and "tope sector Energia" in liq.motivo
+    assert liq.peso > 0 and "tope sector Energy" in liq.motivo
 
 
 def test_un_solo_ticker_aprobado(cfg_cartera):
-    w = build.construir(_cands(["AAPL"]), cfg_cartera).set_index("ticker")
+    w = build.construir(_cands(["AAPL"]), cfg_cartera, SECTORES).set_index("ticker")
     _chequear(w.reset_index(), cfg_cartera)
     assert w.at["AAPL", "peso"] == pytest.approx(0.10)                  # 80% objetivo → tope 10%
     assert w.at[build.LIQUIDEZ, "peso"] == pytest.approx(0.70)
@@ -58,23 +61,23 @@ def test_un_solo_ticker_aprobado(cfg_cartera):
 
 
 def test_sin_aprobados_todo_a_liquidez(cfg_cartera):
-    w = build.construir(_cands([]), cfg_cartera).set_index("ticker")
+    w = build.construir(_cands([]), cfg_cartera, SECTORES).set_index("ticker")
     assert w.at[build.LIQUIDEZ, "peso"] == pytest.approx(0.80)
     assert w.at[build.LIQUIDEZ, "motivo"] == "sin CEDEARs aprobados"
 
 
 def test_topes_endurecidos_por_parametro(cfg_cartera):
-    w = build.construir(_cands([t for t, _ in CEDEARS]), cfg_cartera, tope_activo=0.08, tope_sector=0.24)
+    w = build.construir(_cands([t for t, _ in CEDEARS]), cfg_cartera, SECTORES, tope_activo=0.08, tope_sector=0.24)
     activos = w[w.bloque != "liquidez"]
     assert activos.peso.max() <= 0.08 + 1e-9
     assert activos.groupby("sector").peso.sum().max() <= 0.24 + 1e-9
 
 
 def test_score_absoluto_upside_por_confianza(cfg_cartera):
-    c = pd.DataFrame({"heat": [80.0, 40.0, 50.0], "upside": [0.5, 1.8, 0.3], "p_subvaluada": [0.8, 1.0, None]})
-    # val = clip(upside, 0, 1) × P; upside > 100% se recorta a 1; sin P (sin MC) → 0
-    assert build.componente_valuacion(c).tolist() == pytest.approx([0.4, 1.0, 0.0])
-    assert build.score(c, cfg_cartera).tolist() == pytest.approx([0.5 * 0.8 + 0.5 * 0.4, 0.5 * 0.4 + 0.5, 0.25])
+    c = pd.DataFrame({"heat": [80.0, 40.0, 50.0], "upside": [0.5, 1.8, 0.3], "p_subvaluada": [0.8, 1.0, 0.5]})
+    # val = clip(upside, 0, 1) × P; upside > 100% se recorta a 1; sin MC la etapa 3 imputa P = 0,5
+    assert build.componente_valuacion(c).tolist() == pytest.approx([0.4, 1.0, 0.15])
+    assert build.score(c, cfg_cartera).tolist() == pytest.approx([0.5 * 0.8 + 0.5 * 0.4, 0.5 * 0.4 + 0.5, 0.325])
     assert build.prioridad(c).tolist() == pytest.approx(build.score(c, cfg_cartera).tolist())  # sin 4a coinciden
 
 
@@ -106,18 +109,33 @@ def _precios_usd(tickers: list[str], n: int = 400) -> pd.DataFrame:
     return p
 
 
-def test_preparar_precios_liquidez_constante_y_ventana():
+def _fundamentals(run_dir) -> None:
+    pd.DataFrame({"ticker": SECTORES.index, "underlying": SECTORES.index, "sector": SECTORES.values}
+                 ).to_parquet(run_dir / "fundamentals.parquet")
+
+
+def _spy(n: int = 400) -> pd.Series:
+    return pd.Series(np.linspace(100, 120, n), index=pd.bdate_range("2023-01-02", periods=n))
+
+
+def test_preparar_precios_liquidez_benchmark_y_ventana():
     pesos = pd.DataFrame({"ticker": ["AAPL", "KO", "LIQUIDEZ"], "peso": [0.4, 0.4, 0.2]})
-    p = risk_r.preparar_precios(pesos, _precios_usd(["AAPL", "KO"]), anios=1)
-    assert list(p.columns) == ["AAPL", "KO", "LIQUIDEZ", "MERVAL"]
+    usd = _precios_usd(["AAPL", "KO"])
+    p = risk_r.preparar_precios(pesos, usd, _spy(), peso_merval=0.2, anios=1)
+    assert list(p.columns) == ["AAPL", "KO", "LIQUIDEZ", "BENCHMARK", "MERVAL"]
     assert (p.LIQUIDEZ == 1.0).all() and not p.isna().any().any()
     assert p.index.min() >= p.index.max() - pd.DateOffset(years=1)
+    # benchmark: 20% Merval + 80% SPY, rebalanceo diario
+    r = p.pct_change().iloc[1:]
+    spy = _spy().reindex(p.index).pct_change().iloc[1:]
+    assert np.allclose(r.BENCHMARK, 0.2 * r.MERVAL + 0.8 * spy)
 
 
 def test_etapa_6_endurece_topes_hasta_entrar_en_el_perfil(cfg_cartera, tmp_path, monkeypatch):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     _precios_usd([t for t, _ in CEDEARS]).to_parquet(run_dir / "prices_usd.parquet")
+    _fundamentals(run_dir)
     monkeypatch.setattr(pipeline, "candidatos", lambda rd, cfg: _cands([t for t, _ in CEDEARS]))
     # R falso: la vol cae con la liquidez; perfil moderado = vol máx 25%
     def fake_run(pesos, precios, cfg, d):
@@ -142,6 +160,7 @@ def test_etapa_6_corta_en_max_iteraciones(cfg_cartera, tmp_path, monkeypatch):
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     _precios_usd([t for t, _ in CEDEARS]).to_parquet(run_dir / "prices_usd.parquet")
+    _fundamentals(run_dir)
     monkeypatch.setattr(pipeline, "candidatos", lambda rd, cfg: _cands(["AAPL"]))
     monkeypatch.setattr(risk_r, "run", lambda *a: {"cartera": {"Volatilidad_anualizada": 0.9, "Max_drawdown": -0.5}})
     pipeline.etapa_6(cfg_cartera, run_dir)
@@ -154,9 +173,61 @@ def test_etapa_6_corta_en_max_iteraciones(cfg_cartera, tmp_path, monkeypatch):
 def test_puente_r_real(cfg_cartera, tmp_path):
     """Integración con Rscript (sin red): métricas por activo, cartera y MERVAL."""
     pesos = pd.DataFrame({"ticker": ["AAPL", "KO", "LIQUIDEZ"], "peso": [0.5, 0.3, 0.2]})
+    from core import data
+    spy = _spy().to_frame("Close").assign(Open=1.0, High=1.0, Low=1.0, Volume=0.0)
+    data._guardar(spy, cfg_cartera.ruta("cache") / "diario" / "SPY.parquet")
     r = risk_r.run(pesos, _precios_usd(["AAPL", "KO"]), cfg_cartera, tmp_path / "r")
     assert [a["Activo"] for a in r["activos"]] == ["AAPL", "KO", "LIQUIDEZ"]
+    assert [f["activo"] for f in r["correlaciones"]] == ["AAPL", "KO"]    # LIQUIDEZ fuera de la correlación
+    assert set(r["correlaciones"][0]) == {"activo", "AAPL", "KO"}
+    assert r["benchmark"]["Volatilidad_anualizada"] > 0
+    # Sharpe con rf 4,5%: (retorno anual − rf) aprox. / vol, distinto del Sharpe crudo
+    assert r["rf_anual"] == pytest.approx(0.045)
     assert r["pesos"] == pytest.approx({"AAPL": 0.5, "KO": 0.3, "LIQUIDEZ": 0.2})
     vols = {a["Activo"]: a["Volatilidad_anualizada"] for a in r["activos"]}
     assert 0 < r["cartera"]["Volatilidad_anualizada"] < max(vols.values())
     assert r["merval"]["Volatilidad_anualizada"] > 0 and r["equity"][0]["Cartera"] == 1
+    assert r["equity"][0]["Benchmark"] == 1 and r["equity"][0]["MERVAL"] == 1
+
+
+# ── sector de Yahoo, prima pendiente y alerta de upside ───────────────────────
+
+def test_fundamentals_toma_el_sector_de_yahoo_y_bp_shel_comparten(cfg, tmp_path):
+    from core import data
+    c = cfg.ruta("cache")
+    uni = pd.DataFrame([["BP", "BP", 1, "Europa", "cedear", "GB", "GB", False, False],
+                        ["SHEL", "SHEL", 1, "Europa", "cedear", "GB", "GB", False, False],
+                        ["AAPL", "AAPL", 1, None, "cedear", "US", "US", False, False]], columns=cfg.universo.columns)
+    cfg2 = dataclasses.replace(cfg, universo=uni)
+    for t, s in [("BP", "Energy"), ("SHEL", "Energy"), ("AAPL", "Technology")]:
+        data._guardar({"sector": s, "currency": "USD"}, c / "info" / f"{t}.json")
+    f = pipeline.fundamentals(cfg2, ["BP", "SHEL", "AAPL"]).set_index("ticker").sector
+    assert f["BP"] == f["SHEL"] == "Energy" and f["AAPL"] == "Technology"
+    # el tope de 30% los cuenta juntos (más PAMP en Energy en este universo de prueba)
+    sect = pd.concat([f, SECTORES[[t for t, _ in LOCALES]]])
+    w = build.construir(pd.DataFrame({"ticker": ["BP", "SHEL", "AAPL"], "sector": f[["BP", "SHEL", "AAPL"]].values,
+                                      "score": [1.0, 1.0, 1.0]}), cfg2, sect, tope_sector=0.15)
+    energia = w[w.sector == "Energy"].peso.sum()
+    assert energia == pytest.approx(0.15)
+
+
+@pytest.mark.skipif(not (pipeline.config_mod.RAIZ / "cache" / "info" / "BP.json").exists(), reason="sin caché real")
+def test_bp_y_shel_comparten_sector_en_la_cache_real():
+    from core import data
+    c = pipeline.config_mod.RAIZ / "cache"
+    assert data.cargar_info("BP", c)["sector"] == data.cargar_info("SHEL", c)["sector"]
+
+
+def test_prima_pendiente_no_recibe_peso(cfg_cartera):
+    c = _cands(["AAPL", "KO", "JPM"]).assign(prima_pendiente=[False, True, False])
+    w = build.construir(c, cfg_cartera, SECTORES).set_index("ticker")
+    assert w.at["KO", "peso"] == 0 and w.at["KO", "motivo"] == "prima país pendiente"
+    assert w.at["AAPL", "peso"] > 0 and w.peso.sum() == pytest.approx(1)
+
+
+def test_alerta_upside_mayor_a_100_con_peso(cfg_cartera):
+    c = _cands(["AAPL", "KO", "JPM"]).assign(upside=[1.5, 0.4, 2.0], prima_pendiente=[False, False, True])
+    w = build.construir(c, cfg_cartera, SECTORES).set_index("ticker")
+    assert w.at["AAPL", "alerta"] == "revisar manualmente: upside > 100%"   # no se excluye
+    assert w.at["AAPL", "peso"] > 0
+    assert w.at["KO", "alerta"] == "" and w.at["JPM", "alerta"] == ""         # JPM sin peso → sin alerta
