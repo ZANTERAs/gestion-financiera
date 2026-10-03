@@ -40,7 +40,7 @@ def primas_vigentes(v_cfg: dict, hoy: date | None = None) -> dict[str, float]:
         if p.get("valor") is None:
             raise ValueError(f"prima_pais[{pais}] sin valor en config.yaml")
         fecha = pd.Timestamp(p.get("fecha")).date() if p.get("fecha") else None
-        if fecha is None or (hoy - fecha).days > PRIMA_MAX_DIAS:
+        if float(p["valor"]) != 0 and (fecha is None or (hoy - fecha).days > PRIMA_MAX_DIAS):  # prima 0 no vence
             log.warning("prima_pais[%s] = %s con fecha %s (> %d días): actualizarla",
                         pais, p["valor"], fecha or "s/d", PRIMA_MAX_DIAS)
         primas[pais] = float(p["valor"])

@@ -42,6 +42,19 @@ valuacion:
     # valor en decimales; la etapa 3 avisa si fecha tiene > 30 días y falla si valor está vacío.
     # ojo YAML: citar claves como "NO" (Noruega), si no se leen como false
     AR: {valor: 0.0650, fecha: 2026-10-02, fuente: "JP Morgan EMBI"}
+    # mercados desarrollados: prima 0 explícita (sin fecha: no vence)
+    US: {valor: 0.0, fuente: "mercado desarrollado"}
+    CA: {valor: 0.0, fuente: "mercado desarrollado"}
+    GB: {valor: 0.0, fuente: "mercado desarrollado"}
+    IE: {valor: 0.0, fuente: "mercado desarrollado"}
+    DE: {valor: 0.0, fuente: "mercado desarrollado"}
+    FR: {valor: 0.0, fuente: "mercado desarrollado"}
+    NL: {valor: 0.0, fuente: "mercado desarrollado"}
+    CH: {valor: 0.0, fuente: "mercado desarrollado"}
+    AU: {valor: 0.0, fuente: "mercado desarrollado"}
+    JP: {valor: 0.0, fuente: "mercado desarrollado"}
+    SE: {valor: 0.0, fuente: "mercado desarrollado"}
+    "NO": {valor: 0.0, fuente: "mercado desarrollado"}
 
 pronostico:
   ic_min: 0.10               # debajo de este IC la señal pesa 0

@@ -142,7 +142,7 @@ def test_cargar_sin_cache_falla_claro(tmp_path):
 
 
 def test_universo_real_marca_prima_pendiente():
-    """Sin prima cargada y fuera de US → prima_pendiente (regla del README)."""
+    """prima_pendiente ⇔ el país no tiene prima cargada en config (regla del README)."""
     cfg = config_mod.cargar()
-    sin_prima = ~cfg.universo.pais.isin(["US", *cfg["valuacion"]["prima_pais"]])
+    sin_prima = ~cfg.universo.pais.isin(list(cfg["valuacion"]["prima_pais"]))
     assert (cfg.universo.prima_pendiente == sin_prima).all()

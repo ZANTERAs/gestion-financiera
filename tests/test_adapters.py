@@ -190,6 +190,9 @@ def test_prima_pais_vieja_avisa(caplog):
     assert "actualizarla" not in caplog.text
     valuation.primas_vigentes(v, hoy=date(2026, 2, 1))
     assert "actualizarla" in caplog.text
+    caplog.clear()
+    assert valuation.primas_vigentes({"prima_pais": {"US": {"valor": 0.0}}}) == {"US": 0.0}
+    assert "actualizarla" not in caplog.text            # prima 0 de mercado desarrollado no vence
 
 
 # ── tope de crecimiento y antigüedad de estados ───────────────────────────────

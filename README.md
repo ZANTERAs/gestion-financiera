@@ -14,11 +14,12 @@
     AR: {valor: 0.0650, fecha: 2026-10-02, fuente: "JP Morgan EMBI"}   # EMBI en decimales
   ```
   La etapa 3 **falla** si `valor` está vacío y **avisa** si `fecha` tiene más de 30 días.
-- `prima_pendiente = True` en `config/universe.csv` marca a quien va **sin prima porque todavía
-  no está cargada**: todo subyacente con `pais` distinto de AR y US (BR, GB, CA, DE, CN, …) y las
-  empresas que operan en varios países sin una prima única (MELI, ARCO). US no lleva prima.
+- Mercados desarrollados (US, CA, GB, IE, DE, FR, NL, CH, AU, JP, SE, NO) llevan **prima 0
+  explícita** en config (sin fecha: no vence).
+- `prima_pendiente = True` en `config/universe.csv` marca a quien va **sin prima porque su país
+  no tiene prima cargada**: hoy BR, CN, TW, ZA y UY (MELI y ARCO, que operan en varios países).
   El reporte las señala si quedan con peso > 0. Un test verifica que la marca coincide con
-  "país fuera de US y sin prima en config".
+  "país sin prima en config".
 
 ## Otras reglas de la etapa 3 (adaptador, no el repo de valuación)
 
