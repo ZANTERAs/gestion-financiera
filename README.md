@@ -38,11 +38,22 @@
    con `componente de valuación = clip(upside, 0, 1) × P(subvaluada)` (escala absoluta; sin
    Monte Carlo, P = 0,5 neutra y `p_imputada = True` en `valuation.parquet`). Sólo el **top `screening.top_n_pronostico` (10)** pasa a las etapas 4a/4b
    y a la cartera; el resto queda en `run.json` con motivo.
-4. **Etapa 5:** pesos proporcionales al score S (mismos componentes; con 4a se suma P50·conf),
-   topes duros de 10% por activo y 30% por sector (incluido el bloque Panel Líder). Lo que los
+4. **Etapa 4a (pronóstico 20 ruedas, BiLSTM):** sobre el top 10, con el subyacente en USD.
+   `IC` = promedio del walk-forward de 5 folds; `conf = min(1, IC / 0,30)` y `conf = 0` si
+   `IC < 0,10`. Reusa los pesos `.pt` (en `cache/modelos/forecast_daily/`) si tienen menos de
+   4 semanas. Componente del score: `comp_pron = clip(P50_20d / 0,10, −1, 1) × conf`.
+   **Etapa 4b (timing ~1 semana, LSTM horario):** sólo subyacentes que cotizan en EE.UU. (el
+   modelo asume la sesión US de 7 barras); el resto queda en `timing.parquet` con motivo. Reusa
+   `best_config.json` si tiene menos de 4 semanas (sólo reentrena la ventana ganadora); si no,
+   corre el barrido de 4 ventanas. **No cambia S**: si `score_4b ≥ 0,5` y `P50_1sem < 0`,
+   `weights.csv` marca `entrada_escalonada = True`. 4a y 4b entrenan tickers en paralelo
+   (`pronostico.procesos`).
+5. **Etapa 5:** **S = 0,35 · heat/100 + 0,35 · comp_val + 0,30 · comp_pron** (con `--fast`, sin 4a,
+   heat y val se renormalizan a 0,5/0,5); si `S ≤ 0`, peso 0 con motivo. Pesos proporcionales a S,
+   con topes duros de 10% por activo y 30% por sector (incluido el bloque Panel Líder). Lo que los
    topes no dejan asignar queda en la fila `LIQUIDEZ` de `weights.csv`, sin redistribuir.
    Los CEDEARs con upside > 100% y peso > 0 llevan `alerta: revisar manualmente` (no se excluyen).
-5. **Etapa 6 (R):** métricas de riesgo de 3 años en USD contra un **benchmark compuesto**
+6. **Etapa 6 (R):** métricas de riesgo de 3 años en USD contra un **benchmark compuesto**
    `peso_total_local · MERVAL + (1 − peso_total_local) · SPY` (hoy 20/80), rebalanceado mensual
    igual que la cartera; el MERVAL solo queda como serie informativa. La liquidez rinde la tasa
    libre de riesgo (`riesgo.rf_anual`, 4,5%), la misma que usa el Sharpe, y queda fuera de la

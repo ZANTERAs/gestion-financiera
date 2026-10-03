@@ -1,0 +1,193 @@
+"""Etapas 4a/4b con modelos simulados (sin red, sin torch) y su efecto en el score y la cartera."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+
+import pandas as pd
+import pytest
+
+import pipeline
+from adapters import forecast_daily, timing_hourly
+from core import data
+from portfolio import build
+from tests.conftest import ohlcv_sintetico
+from tests.test_adapters import cache_sintetico  # noqa: F401  (fixture)
+
+
+# ── 4a ────────────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("ic,conf", [(None, 0.0), (0.05, 0.0), (0.0999, 0.0), (0.10, 1 / 3), (0.15, 0.5), (0.45, 1.0)])
+def test_confianza(ic, conf):
+    assert forecast_daily.confianza(ic, 0.10, 0.30) == pytest.approx(conf)
+
+
+class FakeFD:
+    """Imita vendor/forecast_daily: guarda llamadas y devuelve metadatos con la forma real."""
+    SECTOR_TO_ETF = {"Technology": "XLK"}
+
+    def __init__(self, guardado: dict | None = None, falla: bool = False):
+        self.guardado, self.falla, self.llamadas, self.cierres = guardado, falla, [], {}
+
+    def build_features(self, ohlcv, spy, sect, tnx, earn):
+        return ohlcv
+
+    @staticmethod
+    def meta(ic=0.2, p50=4.0):
+        return {"trained_at": datetime.now().isoformat(timespec="seconds"), "quantiles": [0.1, 0.5, 0.9],
+                "wf_metrics": {"wf_ic_mean": ic, "wf_coverage_mean": 0.78},
+                "forecast": {"from_date": "2025-02-24", "p10_pct": -6.0, "p50_pct": p50, "p90_pct": 12.0}}
+
+    def forecast_from_saved(self, df, und, d, max_age_days):
+        self.llamadas.append(("reusar", und, max_age_days))
+        self.cierres[und] = float(df["Close"].iloc[-1])
+        return self.guardado
+
+    def train_and_forecast(self, df, und, sector, etf, d):
+        self.llamadas.append(("entrenar", und, etf))
+        if self.falla:
+            raise RuntimeError("sin convergencia")
+        return {**self.meta(), "_plot": ()}
+
+
+@pytest.fixture
+def cache_4a(cfg, cache_sintetico):  # noqa: F811
+    c = cfg.ruta("cache")
+    for t in ["SPY", "XLK", "^TNX"]:
+        data._guardar(ohlcv_sintetico(seed=7), c / "diario" / f"{t}.parquet")
+    cfg["pronostico"]["procesos"] = 1
+    return c
+
+
+def test_4a_entrena_si_no_hay_modelo_y_reusa_si_hay(cfg, cache_4a, monkeypatch):
+    fake = FakeFD()
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: fake)
+    df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
+    assert [l[0] for l in fake.llamadas] == ["reusar", "entrenar"] and fake.llamadas[1][2] == "XLK"
+    assert df.at["AAPL", "fuente"] == "entrenado"
+    assert df.at["AAPL", "p50"] == pytest.approx(0.04) and df.at["AAPL", "conf"] == pytest.approx(0.2 / 0.3)
+    assert df.at["AAPL", "q_lo"] == 0.1 and df.at["AAPL", "coverage"] == 0.78
+
+    fake = FakeFD(guardado=FakeFD.meta(ic=0.05))
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: fake)
+    df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
+    assert [l[0] for l in fake.llamadas] == ["reusar"] and fake.llamadas[0][2] == 28   # 4 semanas
+    assert df.at["AAPL", "fuente"] == "reusado" and df.at["AAPL", "conf"] == 0.0       # IC < 0,10
+
+
+def test_4a_pronostica_en_usd(cfg, cache_4a, monkeypatch):
+    fake = FakeFD(guardado=FakeFD.meta())
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: fake)
+    forecast_daily.run(["BAS"], cfg, pd.Series({"BAS": "Basic Materials"}))
+    eur = data.cargar_diario("BAS.DE", cache_4a)["Close"].iloc[-1]
+    assert fake.cierres["BAS.DE"] == pytest.approx(eur * 1.1)                          # EURUSD = 1,1
+
+
+def test_4a_error_en_un_ticker_no_corta(cfg, cache_4a, monkeypatch):
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: FakeFD(falla=True))
+    df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
+    assert df.at["AAPL", "conf"] == 0 and "sin convergencia" in df.at["AAPL", "motivo"]
+
+
+# ── 4b ────────────────────────────────────────────────────────────────────────
+
+class FakeCompare:
+    SECTOR_TO_ETF = {"Technology": "XLK"}
+
+    def __init__(self):
+        self.llamadas = []
+
+    def build_hourly_features(self, o, s, e):
+        return o
+
+    def autotune(self, df, und, sector, etf, out_path):
+        self.llamadas.append("autotune")
+        payload = {"ticker": und, "best_score": 0.6, "best_window": "1-Year",
+                   "selected_at_utc": datetime.now(timezone.utc).isoformat(),
+                   "best_forecast": {"p10": -4.0, "p50": -1.5, "p90": 2.0}}
+        out_path.write_text(json.dumps(payload), encoding="utf-8")
+        return {"payload": payload}
+
+
+class FakePredict:
+    def __init__(self):
+        self.llamadas = []
+
+    def predict_from_config(self, df, saved):
+        self.llamadas.append("predict")
+        return {"fc_p10": -2.0, "fc_p50": 0.5, "fc_p90": 3.0}
+
+
+def _horario(cfg):
+    c = cfg.ruta("cache")
+    idx = pd.date_range("2025-01-02 14:30", periods=400, freq="h", tz="UTC")
+    for t in ["AAPL", "SPY", "XLK"]:
+        data._guardar(ohlcv_sintetico(n=400, seed=3).set_axis(idx), c / "horario" / f"{t}.parquet")
+
+
+def test_4b_solo_eeuu_y_reusa_config_reciente(cfg, cache_4a, monkeypatch):
+    _horario(cfg)
+    comp, pred = FakeCompare(), FakePredict()
+    monkeypatch.setattr(timing_hourly, "importar_vendor", lambda c, m: {"compare": comp, "predict": pred}[m])
+    sect = pd.Series({"AAPL": "Technology", "BAS": "Basic Materials"})
+
+    df = timing_hourly.run(["AAPL", "BAS"], cfg, sect).set_index("ticker")
+    assert not df.at["BAS", "aplica"] and "fuera de EE.UU." in df.at["BAS", "motivo"]
+    assert comp.llamadas == ["autotune"] and df.at["AAPL", "fuente"] == "autotune"
+    assert df.at["AAPL", "score_4b"] == 0.6 and df.at["AAPL", "p50"] == pytest.approx(-0.015)
+
+    df = timing_hourly.run(["AAPL"], cfg, sect).set_index("ticker")          # config de recién → predict
+    assert pred.llamadas == ["predict"] and df.at["AAPL", "fuente"] == "reusado"
+    assert df.at["AAPL", "score_4b"] == 0.6 and df.at["AAPL", "p50"] == pytest.approx(0.005)
+
+    ruta = cfg.ruta("cache") / "modelos" / "timing_hourly" / "AAPL_best_config.json"
+    vieja = json.loads(ruta.read_text(encoding="utf-8"))
+    vieja["selected_at_utc"] = (datetime.now(timezone.utc) - timedelta(days=29)).isoformat()
+    ruta.write_text(json.dumps(vieja), encoding="utf-8")
+    timing_hourly.run(["AAPL"], cfg, sect)                                   # > 4 semanas → autotune
+    assert comp.llamadas == ["autotune", "autotune"]
+
+
+# ── score y cartera con 4a/4b ─────────────────────────────────────────────────
+
+def test_score_final_con_pronostico(cfg):
+    c = pd.DataFrame({"heat": [80.0, 20.0, 50.0], "upside": [0.5, 0.0, 0.3], "p_subvaluada": [0.8, 0.5, 0.5],
+                      "p50_20d": [0.05, -0.30, None], "conf": [0.5, 1.0, 0.0]})
+    s = build.score(c, cfg)
+    # p50_norm = clip(P50/0,10, −1, 1): 0,5 / −1 / sin pronóstico → 0
+    assert s.tolist() == pytest.approx([0.35 * 0.8 + 0.35 * 0.4 + 0.30 * 0.25,
+                                        0.35 * 0.2 + 0 - 0.30,
+                                        0.35 * 0.5 + 0.35 * 0.15])
+
+
+def test_score_no_positivo_no_recibe_peso(cfg):
+    sect = pd.Series({"AAPL": "Technology", "KO": "Consumer Defensive", "GGAL": "Financial Services",
+                      "PAMP": "Utilities", "TXAR": "Basic Materials", "LOMA": "Basic Materials"})
+    c = pd.DataFrame({"ticker": ["AAPL", "KO"], "sector": ["Technology", "Consumer Defensive"],
+                      "score": [0.4, -0.05], "entrada_escalonada": [True, False]})
+    w = build.construir(c, cfg, sect).set_index("ticker")
+    assert w.at["KO", "peso"] == 0 and w.at["KO", "motivo"] == "score ≤ 0"
+    assert w.at["AAPL", "peso"] > 0 and bool(w.at["AAPL", "entrada_escalonada"])
+    assert w.peso.sum() == pytest.approx(1)
+
+
+def test_candidatos_suma_pronostico_y_marca_entrada_escalonada(cfg, cache_sintetico):  # noqa: F811
+    run_dir = cfg.ruta("runs") / "x"
+    pipeline.etapa_0(cfg, run_dir)
+    pipeline.etapa_2(cfg, run_dir)
+    pipeline.fundamentals(cfg, ["AAPL", "BAS.DE", "ROTO"]).to_parquet(run_dir / "fundamentals.parquet")
+    pipeline.etapa_3(cfg, run_dir)
+    base = pipeline.candidatos(run_dir, cfg)
+    assert base.ticker.tolist() == ["AAPL"]
+    pd.DataFrame({"ticker": ["AAPL"], "p50": [0.03], "conf": [1.0], "ic": [0.4]}).to_parquet(run_dir / "forecast_20d.parquet")
+    pd.DataFrame({"ticker": ["AAPL"], "aplica": [True], "score_4b": [0.55], "p50": [-0.01]}).to_parquet(run_dir / "timing.parquet")
+
+    c = pipeline.candidatos(run_dir, cfg).iloc[0]
+    assert c.score == pytest.approx(0.35 * c.heat / 100 + 0.35 * build.componente_valuacion(base).iloc[0] + 0.30 * 0.3)
+    assert bool(c.entrada_escalonada)
+    fast = pipeline.candidatos(run_dir, cfg, fast=True).iloc[0]                # --fast ignora 4a/4b
+    assert fast.score == pytest.approx(base.score.iloc[0]) and "entrada_escalonada" not in fast
+
+    # score_4b bajo o P50 ≥ 0 → sin entrada escalonada
+    pd.DataFrame({"ticker": ["AAPL"], "aplica": [True], "score_4b": [0.45], "p50": [-0.01]}).to_parquet(run_dir / "timing.parquet")
+    assert not bool(pipeline.candidatos(run_dir, cfg).iloc[0].entrada_escalonada)

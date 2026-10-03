@@ -17,10 +17,10 @@
 | 2. core/ + etapa 1 + tests | ✅ |
 | 3. Adaptadores etapas 2 y 3 | ✅ (incluye piso de WACC, §3.4) |
 | 4. Etapas 5 y 6 (cartera + riesgo en R) | ✅ (falta OK del usuario sobre resultados) |
-| 5. Etapas 4a y 4b con caché de modelos | pendiente |
+| 5. Etapas 4a y 4b con caché de modelos | ✅ código y tests; corrida real en curso / ver abajo |
 | 6. Reporte, CLI completa, README | pendiente |
 
-Tests: `python -m pytest -q` → **57 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **74 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
@@ -214,7 +214,14 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
   `p_imputada`. Etapa 6: rf 4,5% (`PPL_RF_ANUAL`), benchmark 20% MERVAL + 80% SPY (`BENCHMARK`, rebalanceo diario),
   MERVAL informativo, correlación sin series constantes. weights.csv con columna `alerta` (upside > 100% y peso > 0).
   Corrida: top 10 ADBE GLOB MBG BP BBAS3 CAAP ACN SUZB3 SHEL TTE; liquidez 0,9%; cartera +4,0%/año vs benchmark +26,9%.
-  **Siguiente: paso 5 (4a/4b), esperar OK.** Yahoo pone PAMP en Industrials (avisado al usuario). Después: submodule, etapa 3, tabla con detalle por modelo,
+  **Siguiente: paso 5 (4a/4b), esperar OK.** Yahoo pone PAMP en Industrials (avisado al usuario).
+- Paso 5 (2026-10-03): sector_override (PAMP → Utilities); LIQUIDEZ rinde rf; benchmark mensual en R; README "Cómo leer
+  el backtest" + FUTURE_IMPROVEMENTS.md (walk-forward). forecast_daily 60baffa (build_features / train_and_forecast /
+  forecast_from_saved, scaler en metadata) y timing_hourly aa3a8ba (build_hourly_features / autotune / predict_from_config).
+  Adaptadores con ProcessPool (`pronostico.procesos`), modelos en cache/modelos/. 4a usa subyacente en USD (FX).
+  S = 0,35 heat + 0,35 val + 0,30 clip(P50/0,10)·conf; S ≤ 0 → peso 0; entrada_escalonada si score_4b ≥ 0,5 y P50_1sem < 0.
+  El reporte (paso 6) debe: mostrar liquidez y motivo, alertas upside > 100%, entrada_escalonada, prima_pendiente con
+  peso, y la advertencia del backtest (riesgo de posiciones actuales, sesgo de selección en contra). Después: submodule, etapa 3, tabla con detalle por modelo,
   n_modelos y g_usado, y esperar OK para el paso 4.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
 - Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).

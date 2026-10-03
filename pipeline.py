@@ -227,24 +227,62 @@ def etapa_3(cfg: Config, run_dir: Path) -> None:
              ", ".join(ap.ticker.head(n)) or "ninguno")
 
 
-def candidatos(run_dir: Path, cfg: Config) -> pd.DataFrame:
-    """Top N del embudo (run.json:top_pronostico): los que entran a la cartera."""
+def candidatos(run_dir: Path, cfg: Config, fast: bool = False) -> pd.DataFrame:
+    """Top N del embudo (run.json:top_pronostico) con pronóstico (4a) y timing (4b) si corrieron.
+
+    Con --fast se ignoran las salidas de 4a/4b y S usa sólo heat y valuación.
+    """
+    from portfolio import build
+
     top = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["top_pronostico"]
     ap = aprobados(run_dir, cfg)
-    return ap[ap.ticker.isin(top)].reset_index(drop=True)
+    c = ap[ap.ticker.isin(top)].reset_index(drop=True)
+    f4a, f4b = run_dir / "forecast_20d.parquet", run_dir / "timing.parquet"
+    if not fast and f4a.exists():
+        fc = pd.read_parquet(f4a).rename(columns={"p50": "p50_20d"})
+        c = c.merge(fc[["ticker", "p50_20d", "conf", "ic"]], on="ticker", how="left")
+        c["conf"] = c["conf"].fillna(0.0)
+        c["score"] = build.score(c, cfg)
+    if not fast and f4b.exists():
+        tm = pd.read_parquet(f4b)
+        tm["entrada_escalonada"] = tm.aplica.eq(True) & (tm.score_4b >= cfg["pronostico"]["timing_score_min"]) \
+            & (tm.p50 < 0)
+        c = c.merge(tm[["ticker", "entrada_escalonada"]], on="ticker", how="left")
+    return c
 
 
-def etapa_5(cfg: Config, run_dir: Path) -> None:
+def etapa_4a(cfg: Config, run_dir: Path) -> None:
+    """Pronóstico a 20 ruedas del top N; reusa modelos de menos de 4 semanas."""
+    from adapters import forecast_daily
+
+    top = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["top_pronostico"]
+    df = forecast_daily.run(top, cfg, sectores(run_dir))
+    df.to_parquet(run_dir / "forecast_20d.parquet")
+    log.info("etapa 4a lista: %d/%d con pronóstico, %d con conf > 0",
+             df.p50.notna().sum(), len(df), (df.conf > 0).sum())
+
+
+def etapa_4b(cfg: Config, run_dir: Path) -> None:
+    """Timing a ~1 semana del top N (sólo subyacentes en EE.UU.); informativa, no cambia S."""
+    from adapters import timing_hourly
+
+    top = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["top_pronostico"]
+    df = timing_hourly.run(top, cfg, sectores(run_dir))
+    df.to_parquet(run_dir / "timing.parquet")
+    log.info("etapa 4b lista: %d/%d con timing", df.aplica.sum(), len(df))
+
+
+def etapa_5(cfg: Config, run_dir: Path, fast: bool = False) -> None:
     """Construcción de cartera: escribe weights.csv (incluye la fila LIQUIDEZ)."""
     from portfolio import build
 
-    pesos = build.construir(candidatos(run_dir, cfg), cfg, sectores(run_dir))
+    pesos = build.construir(candidatos(run_dir, cfg, fast), cfg, sectores(run_dir))
     pesos.to_csv(run_dir / "weights.csv", index=False, float_format="%.10g")
     liq = pesos.set_index("ticker").loc[build.LIQUIDEZ]
     actualizar_run(run_dir, liquidez={"peso": float(liq.peso), "motivo": liq.motivo})
 
 
-def etapa_6(cfg: Config, run_dir: Path) -> None:
+def etapa_6(cfg: Config, run_dir: Path, fast: bool = False) -> None:
     """Riesgo y backtest en R; si la cartera excede el perfil, vuelve a la etapa 5 con topes más duros.
 
     Cada vuelta multiplica ambos topes por `factor_endurecer`, hasta `max_iteraciones` vueltas.
@@ -255,7 +293,7 @@ def etapa_6(cfg: Config, run_dir: Path) -> None:
 
     r, c = cfg["riesgo"], cfg["cartera"]
     perfil = r["perfiles"][r["perfil"]]
-    cands, sector = candidatos(run_dir, cfg), sectores(run_dir)
+    cands, sector = candidatos(run_dir, cfg, fast), sectores(run_dir)
     precios = pd.read_parquet(run_dir / "prices_usd.parquet")
     tope_activo, tope_sector = c["tope_activo"], c["tope_sector"]
     iteraciones = []
@@ -296,7 +334,7 @@ def _excluidos(run_dir: Path, etapa: str) -> dict[str, dict]:
 
 def registro() -> dict[str, Callable[..., None]]:
     """Etapa → función. Las etapas pendientes todavía no están registradas."""
-    return {"1": etapa_1, "2": etapa_2, "3": etapa_3, "5": etapa_5, "6": etapa_6}
+    return {"1": etapa_1, "2": etapa_2, "3": etapa_3, "4a": etapa_4a, "4b": etapa_4b, "5": etapa_5, "6": etapa_6}
 
 
 def etapas_a_correr(only: str | None, desde: str | None, fast: bool) -> list[str]:
@@ -333,7 +371,7 @@ def main(argv: list[str] | None = None) -> None:
             log.warning("etapa %s todavía no implementada, se saltea", e)
             continue
         log.info("── etapa %s ──", e)
-        kwargs = {"fast": a.fast} if e == "1" else {}
+        kwargs = {"fast": a.fast} if e in ("1", "5", "6") else {}
         funcs[e](cfg, run_dir, **kwargs)
 
 

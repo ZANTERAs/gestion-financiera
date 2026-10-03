@@ -64,7 +64,10 @@ valuacion:
 pronostico:
   ic_min: 0.10               # debajo de este IC la señal pesa 0
   ic_completo: 0.30          # conf = min(1, IC / ic_completo)
-  max_edad_modelo_dias: 28
+  max_edad_modelo_dias: 28   # reusar .pt (4a) y best_config.json (4b) más nuevos que esto
+  p50_escala: 0.10           # p50_norm = clip(P50_20d / p50_escala, -1, 1); comp_pron = p50_norm × conf
+  timing_score_min: 0.5      # 4b: score ≥ esto y P50_1sem < 0 → entrada_escalonada
+  procesos: 4                # 4a/4b entrenan tickers en paralelo (hilos de torch = núcleos / procesos)
 
 score:
   peso_heat: 0.35

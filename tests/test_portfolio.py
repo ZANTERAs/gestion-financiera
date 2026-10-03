@@ -133,7 +133,7 @@ def test_etapa_6_endurece_topes_hasta_entrar_en_el_perfil(cfg_cartera, tmp_path,
     run_dir.mkdir()
     _precios_usd([t for t, _ in CEDEARS]).to_parquet(run_dir / "prices_usd.parquet")
     _fundamentals(run_dir)
-    monkeypatch.setattr(pipeline, "candidatos", lambda rd, cfg: _cands([t for t, _ in CEDEARS]))
+    monkeypatch.setattr(pipeline, "candidatos", lambda rd, cfg, fast=False: _cands([t for t, _ in CEDEARS]))
     # R falso: la vol cae con la liquidez; perfil moderado = vol máx 25%
     def fake_run(pesos, precios, cfg, d):
         liq = float(pesos.loc[pesos.ticker == "LIQUIDEZ", "peso"].iloc[0])
@@ -158,7 +158,7 @@ def test_etapa_6_corta_en_max_iteraciones(cfg_cartera, tmp_path, monkeypatch):
     run_dir.mkdir()
     _precios_usd([t for t, _ in CEDEARS]).to_parquet(run_dir / "prices_usd.parquet")
     _fundamentals(run_dir)
-    monkeypatch.setattr(pipeline, "candidatos", lambda rd, cfg: _cands(["AAPL"]))
+    monkeypatch.setattr(pipeline, "candidatos", lambda rd, cfg, fast=False: _cands(["AAPL"]))
     monkeypatch.setattr(risk_r, "run", lambda *a: {"cartera": {"Volatilidad_anualizada": 0.9, "Max_drawdown": -0.5}})
     pipeline.etapa_6(cfg_cartera, run_dir)
     riesgo = json.loads((run_dir / "risk.json").read_text(encoding="utf-8"))
