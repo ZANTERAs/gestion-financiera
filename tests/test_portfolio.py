@@ -19,8 +19,8 @@ SECTORES = pd.Series(dict(LOCALES + CEDEARS))
 @pytest.fixture
 def cfg_cartera(cfg):
     """Config real (bloque local 20%, topes 10%/30%) con un universo que incluye los locales."""
-    filas = [[t, t, 1, None, "cedear", "US", "US", False, False] for t, _ in CEDEARS]
-    filas += [[t, f"{t}.BA", 1, None, "local", "AR", "AR", True, False] for t, _ in LOCALES]
+    filas = [[t, t, 1, None, "cedear", "US", "US", False, False, None, None] for t, _ in CEDEARS]
+    filas += [[t, f"{t}.BA", 1, None, "local", "AR", "AR", True, False, None, None] for t, _ in LOCALES]
     uni = pd.DataFrame(filas, columns=cfg.universo.columns)
     return dataclasses.replace(cfg, universo=uni)
 
@@ -110,25 +110,22 @@ def _precios_usd(tickers: list[str], n: int = 400) -> pd.DataFrame:
 
 
 def _fundamentals(run_dir) -> None:
-    pd.DataFrame({"ticker": SECTORES.index, "underlying": SECTORES.index, "sector": SECTORES.values}
-                 ).to_parquet(run_dir / "fundamentals.parquet")
+    pd.DataFrame({"ticker": SECTORES.index, "underlying": SECTORES.index, "sector": SECTORES.values,
+                  "sector_yahoo": SECTORES.values}).to_parquet(run_dir / "fundamentals.parquet")
 
 
 def _spy(n: int = 400) -> pd.Series:
     return pd.Series(np.linspace(100, 120, n), index=pd.bdate_range("2023-01-02", periods=n))
 
 
-def test_preparar_precios_liquidez_benchmark_y_ventana():
+def test_preparar_precios_liquidez_a_tasa_libre_y_ventana():
     pesos = pd.DataFrame({"ticker": ["AAPL", "KO", "LIQUIDEZ"], "peso": [0.4, 0.4, 0.2]})
-    usd = _precios_usd(["AAPL", "KO"])
-    p = risk_r.preparar_precios(pesos, usd, _spy(), peso_merval=0.2, anios=1)
-    assert list(p.columns) == ["AAPL", "KO", "LIQUIDEZ", "BENCHMARK", "MERVAL"]
-    assert (p.LIQUIDEZ == 1.0).all() and not p.isna().any().any()
+    p = risk_r.preparar_precios(pesos, _precios_usd(["AAPL", "KO"]), _spy(), rf_anual=0.045, anios=1)
+    assert list(p.columns) == ["AAPL", "KO", "LIQUIDEZ", "MERVAL", "GLOBAL"]
+    assert not p.isna().any().any()
     assert p.index.min() >= p.index.max() - pd.DateOffset(years=1)
-    # benchmark: 20% Merval + 80% SPY, rebalanceo diario
-    r = p.pct_change().iloc[1:]
-    spy = _spy().reindex(p.index).pct_change().iloc[1:]
-    assert np.allclose(r.BENCHMARK, 0.2 * r.MERVAL + 0.8 * spy)
+    r = p.LIQUIDEZ.pct_change().iloc[1:]
+    assert np.allclose(r, 1.045 ** (1 / 252) - 1)                 # misma tasa por rueda que el Sharpe de R
 
 
 def test_etapa_6_endurece_topes_hasta_entrar_en_el_perfil(cfg_cartera, tmp_path, monkeypatch):
@@ -189,15 +186,25 @@ def test_puente_r_real(cfg_cartera, tmp_path):
     assert r["merval"]["Volatilidad_anualizada"] > 0 and r["equity"][0]["Cartera"] == 1
     assert r["equity"][0]["Benchmark"] == 1 and r["equity"][0]["MERVAL"] == 1
 
+    # benchmark: 20% MERVAL + 80% GLOBAL rebalanceado a fin de cada mes (como la cartera)
+    p = risk_r.preparar_precios(pesos, _precios_usd(["AAPL", "KO"]), _spy(), 0.045, cfg_cartera["riesgo"]["anios_backtest"])
+    w = cfg_cartera["cartera"]["bloque_local"]["peso_total"]
+    cortes = [p.index[0], *p.groupby(p.index.to_period("M")).tail(1).index]
+    cortes = sorted(set(cortes))
+    valor = 1.0
+    for a_, b_ in zip(cortes[:-1], cortes[1:]):
+        valor *= w * p.at[b_, "MERVAL"] / p.at[a_, "MERVAL"] + (1 - w) * p.at[b_, "GLOBAL"] / p.at[a_, "GLOBAL"]
+    assert r["equity"][-1]["Benchmark"] == pytest.approx(valor, rel=1e-9)
+
 
 # ── sector de Yahoo, prima pendiente y alerta de upside ───────────────────────
 
 def test_fundamentals_toma_el_sector_de_yahoo_y_bp_shel_comparten(cfg, tmp_path):
     from core import data
     c = cfg.ruta("cache")
-    uni = pd.DataFrame([["BP", "BP", 1, "Europa", "cedear", "GB", "GB", False, False],
-                        ["SHEL", "SHEL", 1, "Europa", "cedear", "GB", "GB", False, False],
-                        ["AAPL", "AAPL", 1, None, "cedear", "US", "US", False, False]], columns=cfg.universo.columns)
+    uni = pd.DataFrame([["BP", "BP", 1, "Europa", "cedear", "GB", "GB", False, False, None, None],
+                        ["SHEL", "SHEL", 1, "Europa", "cedear", "GB", "GB", False, False, None, None],
+                        ["AAPL", "AAPL", 1, None, "cedear", "US", "US", False, False, None, None]], columns=cfg.universo.columns)
     cfg2 = dataclasses.replace(cfg, universo=uni)
     for t, s in [("BP", "Energy"), ("SHEL", "Energy"), ("AAPL", "Technology")]:
         data._guardar({"sector": s, "currency": "USD"}, c / "info" / f"{t}.json")
@@ -231,3 +238,21 @@ def test_alerta_upside_mayor_a_100_con_peso(cfg_cartera):
     assert w.at["AAPL", "alerta"] == "revisar manualmente: upside > 100%"   # no se excluye
     assert w.at["AAPL", "peso"] > 0
     assert w.at["KO", "alerta"] == "" and w.at["JPM", "alerta"] == ""         # JPM sin peso → sin alerta
+
+
+def test_sector_override_reemplaza_al_de_yahoo(cfg):
+    from core import data
+    uni = pd.DataFrame([["PAMP", "PAMP.BA", 1, None, "local", "AR", "AR", True, False, "Utilities", "generación eléctrica"],
+                        ["GGAL", "GGAL.BA", 1, None, "local", "AR", "AR", True, False, None, None]],
+                       columns=cfg.universo.columns)
+    cfg2 = dataclasses.replace(cfg, universo=uni)
+    for und, s in [("PAMP.BA", "Industrials"), ("GGAL.BA", "Financial Services")]:
+        data._guardar({"sector": s}, cfg.ruta("cache") / "info" / f"{und}.json")
+    f = pipeline.fundamentals(cfg2, ["PAMP.BA", "GGAL.BA"]).set_index("ticker")
+    assert f.at["PAMP", "sector"] == "Utilities" and f.at["PAMP", "sector_yahoo"] == "Industrials"
+    assert f.at["GGAL", "sector"] == f.at["GGAL", "sector_yahoo"] == "Financial Services"
+
+
+def test_override_pamp_en_universe_real():
+    u = pipeline.config_mod.cargar().universo.set_index("cedear")
+    assert u.at["PAMP", "sector_override"] == "Utilities" and "Industrials" in u.at["PAMP", "motivo_override"]

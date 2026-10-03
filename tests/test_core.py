@@ -36,8 +36,8 @@ def test_config_rechaza_pesos_score_que_no_suman_1(cfg):
 
 
 def test_universo_rechaza_tickers_duplicados():
-    df = pd.DataFrame([["A", "A", 1, None, "cedear", "US", "US", False, False], ["A", "B", 1, None, "cedear", "US", "US", False, False]],
-                      columns=["cedear", "underlying", "ratio", "region", "tipo", "pais", "pais_constitucion", "ratio_verificado", "prima_pendiente"])
+    df = pd.DataFrame([["A", "A", 1, None, "cedear", "US", "US", False, False, None, None], ["A", "B", 1, None, "cedear", "US", "US", False, False, None, None]],
+                      columns=["cedear", "underlying", "ratio", "region", "tipo", "pais", "pais_constitucion", "ratio_verificado", "prima_pendiente", "sector_override", "motivo_override"])
     with pytest.raises(pandera.errors.SchemaError):
         schemas.UNIVERSO.validate(df)
 

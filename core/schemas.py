@@ -15,6 +15,8 @@ UNIVERSO = DataFrameSchema(
         "pais_constitucion": Column(str, Check.str_length(2, 2)),  # domicilio según Yahoo, trazabilidad
         "ratio_verificado": Column(bool, coerce=True),
         "prima_pendiente": Column(bool, coerce=True),  # prima país sin definir (opera en varios países)
+        "sector_override": Column(str, nullable=True),  # si tiene valor, reemplaza al sector de Yahoo
+        "motivo_override": Column(str, nullable=True),
     },
     strict=True,
 )
@@ -66,7 +68,8 @@ FUNDAMENTALS = DataFrameSchema(
     {
         "ticker": Column(str, unique=True),
         "underlying": Column(str),
-        "sector": Column(str),                 # info["sector"] de Yahoo (11 sectores, nombres de Yahoo)
+        "sector": Column(str),                 # sector usado: override de universe.csv o, si no, el de Yahoo
+        "sector_yahoo": Column(str, nullable=True),
     },
     strict=True,
 )

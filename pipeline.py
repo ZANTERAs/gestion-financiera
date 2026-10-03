@@ -109,17 +109,20 @@ def precios_usd(cfg: Config, cierres: pd.DataFrame, monedas: dict[str, str]) -> 
 
 
 def fundamentals(cfg: Config, unders: list[str]) -> pd.DataFrame:
-    """Sector de Yahoo (`info["sector"]`) por símbolo BYMA, desde la caché de info."""
+    """Sector por símbolo BYMA: `sector_override` de universe.csv si tiene valor; si no, `info["sector"]` de Yahoo."""
     filas = []
     for fila in cfg.universo[cfg.universo.underlying.isin(unders)].itertuples():
         try:
             sector = data.cargar_info(fila.underlying, cfg.ruta("cache")).get("sector")
         except FileNotFoundError:
             continue                           # sin info: la etapa 1 ya lo excluye
-        if not sector:
+        usado = fila.sector_override if isinstance(fila.sector_override, str) and fila.sector_override else sector
+        if not usado:
             log.warning("%s sin sector en Yahoo; se usa 'Sin sector'", fila.cedear)
-        filas.append({"ticker": fila.cedear, "underlying": fila.underlying, "sector": sector or "Sin sector"})
-    return schemas.FUNDAMENTALS.validate(pd.DataFrame(filas, columns=["ticker", "underlying", "sector"]))
+        filas.append({"ticker": fila.cedear, "underlying": fila.underlying,
+                      "sector": usado or "Sin sector", "sector_yahoo": sector})
+    return schemas.FUNDAMENTALS.validate(
+        pd.DataFrame(filas, columns=["ticker", "underlying", "sector", "sector_yahoo"]))
 
 
 def sectores(run_dir: Path) -> pd.Series:

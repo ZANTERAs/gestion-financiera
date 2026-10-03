@@ -42,16 +42,32 @@
    topes duros de 10% por activo y 30% por sector (incluido el bloque Panel Líder). Lo que los
    topes no dejan asignar queda en la fila `LIQUIDEZ` de `weights.csv`, sin redistribuir.
    Los CEDEARs con upside > 100% y peso > 0 llevan `alerta: revisar manualmente` (no se excluyen).
-5. **Etapa 6 (R):** métricas de riesgo y backtest de 3 años en USD contra un **benchmark
-   compuesto** `peso_total_local · MERVAL + (1 − peso_total_local) · SPY` (hoy 20/80; el MERVAL
-   solo queda como serie informativa). Sharpe con `rf = riesgo.rf_anual` (4,5%). La liquidez entra
-   a retorno 0 y queda fuera de la matriz de correlación. Si la cartera excede el perfil de
-   riesgo, se rearma con topes × 0,8 (sólo el bloque CEDEAR) hasta 3 veces.
+5. **Etapa 6 (R):** métricas de riesgo de 3 años en USD contra un **benchmark compuesto**
+   `peso_total_local · MERVAL + (1 − peso_total_local) · SPY` (hoy 20/80), rebalanceado mensual
+   igual que la cartera; el MERVAL solo queda como serie informativa. La liquidez rinde la tasa
+   libre de riesgo (`riesgo.rf_anual`, 4,5%), la misma que usa el Sharpe, y queda fuera de la
+   matriz de correlación. Si la cartera excede el perfil de riesgo, se rearma con topes × 0,8
+   (sólo el bloque CEDEAR) hasta 3 veces.
+
+## Cómo leer el backtest (etapa 6)
+
+**Mide el riesgo histórico de las posiciones actuales, no el desempeño de la estrategia.**
+Volatilidad, drawdown, VaR y correlaciones dicen cuánto se movieron juntas, en los últimos 3
+años, las posiciones que la cartera tiene hoy; sirven para chequear el perfil de riesgo.
+
+El retorno contra el benchmark **no es una medida de desempeño**: la cartera se elige con datos
+de hoy y se aplica hacia atrás. En un filtro de valor el sesgo de selección va **en contra**:
+elegimos lo que bajó (eso es lo que abre el upside), así que el retorno histórico de la cartera
+tiende a verse peor que el del benchmark sin decir nada sobre lo que viene. El reporte muestra
+esa comparación siempre con esta advertencia. Medir la estrategia requiere un walk-forward de
+punta a punta (ver `FUTURE_IMPROVEMENTS.md`).
 
 ## Sector y región
 
 - **Sector:** `info["sector"]` de Yahoo, leído en la etapa 1 y guardado en
-  `runs/<fecha>/fundamentals.parquet`. Es la clasificación de Yahoo (11 sectores con nombres
+  `runs/<fecha>/fundamentals.parquet`. Si `sector_override` de `universe.csv` tiene valor, se usa
+  ese (con `motivo_override`); hoy PAMP → Utilities (Yahoo la pone en Industrials).
+  `fundamentals.parquet` guarda ambos (`sector` usado y `sector_yahoo`). Es la clasificación de Yahoo (11 sectores con nombres
   propios: "Financial Services", "Consumer Cyclical", "Basic Materials"…), parecida a GICS
   pero no idéntica. El tope de 30% por sector se aplica sobre este campo, contando el bloque local.
 - **Región:** columna `region` de `universe.csv` (LatAm / Europa), informativa; no tiene tope.
@@ -71,8 +87,6 @@
 
 ## Limitaciones conocidas
 
-- **Liquidez a 0 con rf 4,5%:** en el backtest la liquidez rinde 0 en USD, pero el Sharpe descuenta
-  4,5%; una cartera con mucha liquidez queda penalizada frente a una que la invirtiera a la tasa libre.
 - **Kd sin spread de crédito:** el repo de valuación toma `Kd = tasa libre de riesgo (4,5%)` para
   todas las empresas; una empresa endeudada o de peor calificación queda con un WACC subestimado.
 - **Prima país en el WACC:** se suma al WACC ya mezclado. Al despejar `Ke` del WACC para el DDM,

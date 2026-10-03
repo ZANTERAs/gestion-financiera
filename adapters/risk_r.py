@@ -7,6 +7,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from core import data
@@ -16,29 +17,25 @@ log = logging.getLogger(__name__)
 
 LIQUIDEZ = "LIQUIDEZ"
 MERVAL = "MERVAL"
-BENCHMARK = "BENCHMARK"
+GLOBAL = "GLOBAL"
+PERIODOS_ANIO = 252     # mismo factor que R (PERIODOS_ANIO en config.R)
 
 
 def preparar_precios(pesos: pd.DataFrame, precios_usd: pd.DataFrame, global_: pd.Series,
-                     peso_merval: float, anios: int) -> pd.DataFrame:
-    """Precios USD de la cartera + BENCHMARK compuesto + MERVAL (informativo), en la ventana del backtest.
+                     rf_anual: float, anios: int) -> pd.DataFrame:
+    """Precios USD de la cartera + MERVAL + GLOBAL (SPY), en la ventana del backtest.
 
-    BENCHMARK = peso_merval · MERVAL + (1 − peso_merval) · `global_` (SPY), como índice base 1.
-    ponytail: rebalanceo diario del benchmark (la cartera rebalancea mensual en R); la
-    diferencia es chica en 3 años, pasar a mensual si se quiere comparar exacto.
-    LIQUIDEZ entra como un activo de precio constante (retorno 0 en USD). Los feriados
-    distintos entre plazas se rellenan con el último precio; las fechas sin dato inicial
-    se descartan.
+    R arma el benchmark compuesto con MERVAL y GLOBAL (rebalanceo mensual, igual que la
+    cartera). LIQUIDEZ rinde la tasa libre de riesgo: precio (1 + rf)^(k/252) en la rueda k,
+    la misma tasa por rueda que usa R para el Sharpe. Los feriados distintos entre plazas
+    se rellenan con el último precio; las fechas sin dato inicial se descartan.
     """
     activos = [t for t in pesos.ticker if t != LIQUIDEZ]
     desde = precios_usd.index.max() - pd.DateOffset(years=anios)
-    p = precios_usd[activos + [MERVAL]].join(global_.rename("_global"), how="left")
+    p = precios_usd[activos + [MERVAL]].join(global_.rename(GLOBAL), how="left")
     p = p.loc[p.index >= desde].ffill().dropna()
-    ret = peso_merval * p[MERVAL].pct_change() + (1 - peso_merval) * p["_global"].pct_change()
-    p.insert(len(activos), BENCHMARK, (1 + ret.fillna(0)).cumprod())
-    p = p.drop(columns="_global")
     if LIQUIDEZ in set(pesos.ticker):
-        p.insert(len(activos), LIQUIDEZ, 1.0)
+        p.insert(len(activos), LIQUIDEZ, (1 + rf_anual) ** (np.arange(len(p)) / PERIODOS_ANIO))
     return p
 
 
@@ -51,13 +48,13 @@ def run(pesos: pd.DataFrame, precios_usd: pd.DataFrame, cfg: Config, dir_trabajo
     r = cfg["riesgo"]
     dir_trabajo.mkdir(parents=True, exist_ok=True)
     global_ = data.cargar_diario(r["benchmark_global"], cfg.ruta("cache"))["Close"]
-    precios = preparar_precios(pesos, precios_usd, global_, cfg["cartera"]["bloque_local"]["peso_total"],
-                               r["anios_backtest"])
+    precios = preparar_precios(pesos, precios_usd, global_, r["rf_anual"], r["anios_backtest"])
     precios.rename_axis("fecha").reset_index().to_csv(dir_trabajo / "precios.csv", index=False, date_format="%Y-%m-%d")
     pesos[["ticker", "peso"]].to_csv(dir_trabajo / "pesos.csv", index=False, float_format="%.12g")
 
     proc = subprocess.run([r["rscript"], "R/run_pipeline.R"], cwd=RAIZ / "vendor" / "risk_r",
-                          env={**os.environ, "PPL_DIR": str(dir_trabajo.resolve()), "PPL_RF_ANUAL": str(r["rf_anual"])},
+                          env={**os.environ, "PPL_DIR": str(dir_trabajo.resolve()), "PPL_RF_ANUAL": str(r["rf_anual"]),
+                               "PPL_PESO_MERVAL": str(cfg["cartera"]["bloque_local"]["peso_total"])},
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
     for linea in (proc.stdout + proc.stderr).splitlines():
         log.debug("R: %s", linea)
