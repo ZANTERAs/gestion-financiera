@@ -89,7 +89,7 @@ def test_valuacion_filtra_y_convierte_a_usd(cfg, cache_sintetico):
     bruto = importar_vendor("valuation", "fundamental_analysis").graham_number(
         data.cargar_info("BAS.DE", cfg.ruta("cache")))
     assert df.at["BAS", "graham"] == pytest.approx(bruto * 1.1)
-    assert df.at["AAPL", "upside"] == pytest.approx(df.at["AAPL", "composite"] / df.at["AAPL", "precio"] - 1)
+    assert df.at["AAPL", "upside"] == pytest.approx(df.at["AAPL", "composite_mediana"] / df.at["AAPL", "precio"] - 1)
 
 
 @pytest.mark.parametrize("composite,iv,pasa", [
@@ -165,7 +165,7 @@ def test_wacc_cerca_del_crecimiento_terminal_anula_el_dcf(cfg, cache_sintetico):
     assert fila["wacc_usado"] - fa.TERMINAL_GROWTH < 0.03
     assert not fila["dcf_aplica"] and fila["dcf"] is None and fila["mc_p50"] is None
     restantes = [m for m in (fila["graham"], fila["ddm"], fila["ev_ebitda"]) if m is not None]
-    assert fila["composite"] == pytest.approx(sum(restantes) / len(restantes))
+    assert fila["composite_media"] == pytest.approx(sum(restantes) / len(restantes))
 
 
 def test_prima_pais_se_suma_antes_del_piso(cfg, cache_sintetico):
@@ -222,3 +222,14 @@ def test_composite_con_un_solo_modelo_no_pasa(cfg, cache_sintetico):
     fila = valuation.valuar_uno("AAPL", cfg)
     assert fila["n_modelos"] == 1
     assert not fila["pasa"] and fila["motivo"] == "composite con un solo modelo"
+
+
+def test_upside_usa_la_mediana_y_no_la_arrastra_un_atipico(cfg, cache_sintetico, monkeypatch):
+    fa = importar_vendor("valuation", "fundamental_analysis")
+    monkeypatch.setattr(fa, "valuate", lambda *a, **k: {      # DDM atípico, como TTE con Ke ≈ g
+        "current_price": 100.0, "composite": None, "dcf_val": 100.0, "graham": 95.0, "ddm_val": 600.0,
+        "ev_val": 105.0, "wacc": 0.07, "mc": None})
+    fila = valuation.valuar_uno("AAPL", cfg)
+    assert fila["composite_media"] == pytest.approx(225.0)   # la media daría +125% y pasaría
+    assert fila["composite_mediana"] == pytest.approx(102.5)
+    assert fila["upside"] == pytest.approx(0.025) and not fila["pasa"]

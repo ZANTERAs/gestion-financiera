@@ -13,7 +13,7 @@ from core.config import Config
 
 log = logging.getLogger(__name__)
 
-MONETARIAS = ["precio", "dcf", "graham", "ddm", "ev_ebitda", "composite", "mc_p10", "mc_p50", "mc_p90"]
+MONETARIAS = ["precio", "dcf", "graham", "ddm", "ev_ebitda", "composite_media", "composite_mediana", "mc_p10", "mc_p50", "mc_p90"]
 
 
 def _tasa_usd(moneda: str, cache) -> float:
@@ -81,10 +81,12 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
     g_usado = min(v_cfg["crecimiento"], wacc_usado - v_cfg["crecimiento_margen"])
     v = fa.valuate(info, None if dcf_fuera else cashflow, financials, growth_rate=g_usado,
                    wacc=wacc_usado, years=v_cfg["anios"], include_mc=True, n_sims=v_cfg["simulaciones"])
-    precio, comp, mc = v["current_price"], v["composite"], v["mc"]
+    precio, mc = v["current_price"], v["mc"]
     # Mismo criterio que el composite del repo: un modelo vale si dio un número positivo.
-    n_modelos = sum(1 for m in (v["dcf_val"], v["graham"], v["ddm_val"], v["ev_val"])
-                    if m is not None and m > 0)
+    # El filtro usa la mediana: con 3-4 modelos, uno atípico (ej. DDM con Ke ≈ g) no la arrastra.
+    validos = [m for m in (v["dcf_val"], v["graham"], v["ddm_val"], v["ev_val"]) if m is not None and m > 0]
+    n_modelos = len(validos)
+    media, comp = (float(np.mean(validos)), float(np.median(validos))) if validos else (None, None)
     as_of = data.cargar_diario(und, cache).index.max().normalize()
     cierre_estados = pd.to_datetime(cashflow.columns).max() if cashflow is not None and not cashflow.empty else None
     meses_estados = (as_of - cierre_estados).days / 30.44 if cierre_estados is not None else None
@@ -93,7 +95,7 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
         "ticker": ticker, "underlying": und,
         "as_of": as_of,
         "precio": precio, "dcf": v["dcf_val"], "graham": v["graham"], "ddm": v["ddm_val"],
-        "ev_ebitda": v["ev_val"], "composite": comp, "n_modelos": n_modelos,
+        "ev_ebitda": v["ev_val"], "composite_media": media, "composite_mediana": comp, "n_modelos": n_modelos,
         "wacc_auto": wacc_auto, "wacc_usado": wacc_usado, "g_usado": g_usado, "cierre_estados": cierre_estados,
         "wacc_ajustado": abs(wacc_usado - wacc_auto) > 1e-12, "dcf_aplica": v["dcf_val"] is not None,
         "mc_p10": mc and mc["p10"], "mc_p50": mc and mc["p50"], "mc_p90": mc and mc["p90"],

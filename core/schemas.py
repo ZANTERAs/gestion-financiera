@@ -11,7 +11,8 @@ UNIVERSO = DataFrameSchema(
         "ratio": Column(float, Check.gt(0), coerce=True),
         "sector": Column(str),
         "tipo": Column(str, Check.isin(["cedear", "local"])),
-        "pais": Column(str, Check.str_length(2, 2)),
+        "pais": Column(str, Check.str_length(2, 2)),               # país donde opera (define la prima)
+        "pais_constitucion": Column(str, Check.str_length(2, 2)),  # domicilio según Yahoo, trazabilidad
         "ratio_verificado": Column(bool, coerce=True),
         "prima_pendiente": Column(bool, coerce=True),  # prima país sin definir (opera en varios países)
     },
@@ -65,7 +66,7 @@ VALUACION = DataFrameSchema(
     {
         **_BASE,
         **{c: Column(float, Check.ge(0), nullable=True) for c in
-           ["precio", "dcf", "graham", "ddm", "ev_ebitda", "composite", "mc_p10", "mc_p50", "mc_p90"]},
+           ["precio", "dcf", "graham", "ddm", "ev_ebitda", "composite_media", "composite_mediana", "mc_p10", "mc_p50", "mc_p90"]},
         "n_modelos": Column(int, Check.in_range(0, 4)),   # modelos con valor > 0 en el composite
         "wacc_auto": Column(float, nullable=True),
         "wacc_usado": Column(float, nullable=True),
