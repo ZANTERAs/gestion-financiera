@@ -17,7 +17,7 @@
 | 2. core/ + etapa 1 + tests | ✅ |
 | 3. Adaptadores etapas 2 y 3 | ✅ (incluye piso de WACC, §3.4) |
 | 4. Etapas 5 y 6 (cartera + riesgo en R) | ✅ (falta OK del usuario sobre resultados) |
-| 5. Etapas 4a y 4b con caché de modelos | ✅ código y tests; corrida real en curso / ver abajo |
+| 5. Etapas 4a y 4b con caché de modelos | ✅ (corrida real 2026-10-03; falta OK del usuario) |
 | 6. Reporte, CLI completa, README | pendiente |
 
 Tests: `python -m pytest -q` → **74 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
@@ -221,7 +221,12 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
   Adaptadores con ProcessPool (`pronostico.procesos`), modelos en cache/modelos/. 4a usa subyacente en USD (FX).
   S = 0,35 heat + 0,35 val + 0,30 clip(P50/0,10)·conf; S ≤ 0 → peso 0; entrada_escalonada si score_4b ≥ 0,5 y P50_1sem < 0.
   El reporte (paso 6) debe: mostrar liquidez y motivo, alertas upside > 100%, entrada_escalonada, prima_pendiente con
-  peso, y la advertencia del backtest (riesgo de posiciones actuales, sesgo de selección en contra). Después: submodule, etapa 3, tabla con detalle por modelo,
+  peso, y la advertencia del backtest (riesgo de posiciones actuales, sesgo de selección en contra).
+- Corrida real paso 5 (2026-10-03, 14 núcleos, sin GPU): 4a desde cero 1h49m (10 tickers, 4 procesos × 3 hilos, ~40 min
+  c/u); el proceso de fondo murió por el límite de 2 h en 4b; reanudado con `--from 4a`: 4a reusada 11 s, 4b 13,5 min,
+  5+6 5 s. Total de pared ~2h14m. Con modelos < 4 semanas, una corrida completa debería tardar minutos.
+  Resultado: liquidez 2,6%; entrada_escalonada en GLOB, BP, CAAP; SHEL IC < 0 → conf 0. Coverage WF de P10–P90 bajo
+  (ADBE 59%, ACN 56%, GLOB 59% vs 80% ideal): bandas angostas — mencionado al usuario. Después: submodule, etapa 3, tabla con detalle por modelo,
   n_modelos y g_usado, y esperar OK para el paso 4.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
 - Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).
