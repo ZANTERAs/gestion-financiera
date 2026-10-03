@@ -20,7 +20,7 @@
 | 5. Etapas 4a y 4b con caché de modelos | ✅ (corrida real 2026-10-03; falta OK del usuario) |
 | 6. Reporte, CLI completa, README | ✅ report.pdf + README completo (falta OK del usuario) |
 
-Tests: `python -m pytest -q` → **79 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **83 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
@@ -232,6 +232,11 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
   anterior con `vencido=True`). report/build_report.py (reportlab + matplotlib, paleta de la skill dataviz validada):
   10 páginas; etapa 7 registrada; run.json guarda `modo` y `reporte`. `--fast` completo: 9 s con caché.
   OJO: --fast y una corrida completa del mismo día comparten runs/<fecha>/ (se restauró con --from 5).
+- Ajustes post-reporte (2026-10-03): runs/<fecha>-fast/ para --fast. Financieras (sector Financial Services): sin DCF ni
+  EV/EBITDA (nota_modelos) → BBAS3 y PYPL dejan de aprobar (avisado: la regla alcanza a V/MA/PYPL/COIN; opción de
+  restringir por industry). BBAS3: todo en BRL (sin mezcla de monedas); DCF absurdo por flujo operativo bancario;
+  DDM bajo porque Yahoo dividendRate 0,14 vs trailing 0,645 BRL. KGC entra al top 10 (4a 24 min, 4b 5,5 min).
+  Reporte v2: resumen ejecutivo, cartera por peso, grupos corr > 0,7, P(sub) >99%, exclusiones resumidas + anexo.
   Trampa del entorno: en heredocs de Bash `\` llega como `\` a Python → usar Write/Edit para regex con backrefs. Después: submodule, etapa 3, tabla con detalle por modelo,
   n_modelos y g_usado, y esperar OK para el paso 4.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
