@@ -36,3 +36,11 @@ Hoy la prima se suma al WACC ya mezclado; al despejar `Ke` para el DDM toda la p
 `Ke` amplificada por `1/0,70`. Lo correcto es sumarla a `Ke` y a `Kd` por separado (el WACC
 subiría `prima × (0,70 + 0,30 × (1 − 0,21))`), lo que requiere que el repo de valuación acepte
 `ke` y `kd` en vez de un WACC único.
+
+## Cambios respecto de la corrida anterior
+
+Cuando haya corridas semanales, el reporte debería abrir con una sección de diferencias contra la
+última corrida completa (`runs/<fecha anterior>/`): tickers que entran y salen de la cartera (con
+el motivo de la salida, tomado de `run.json → excluidos`), cambios de peso por encima de un umbral
+(ej. ±1 pp), cambios de sector o de alerta, y si cambió el estado del perfil de riesgo. Requiere
+elegir la corrida de referencia (la completa más reciente, nunca una `-fast`).

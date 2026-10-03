@@ -215,7 +215,7 @@ def etapa_3(cfg: Config, run_dir: Path) -> None:
     from adapters import valuation
 
     heat_df = schemas.HEAT.validate(pd.read_parquet(run_dir / "heat_scores.parquet"))
-    df = valuation.run(heat_df.ticker.tolist(), cfg)
+    df = valuation.run(heat_df.ticker.tolist(), cfg, sectores(run_dir))
     df.to_parquet(run_dir / "valuation.parquet")
     ap = aprobados(run_dir, cfg)
     n = cfg["screening"]["top_n_pronostico"]
@@ -356,13 +356,19 @@ def etapas_a_correr(only: str | None, desde: str | None, fast: bool) -> list[str
     return [e for e in sel if not (fast and e in LENTAS)]
 
 
+def carpeta_corrida(cfg: Config, fecha: str, fast: bool) -> Path:
+    """runs/<fecha>/ para la corrida completa y runs/<fecha>-fast/ para --fast: nunca se pisan."""
+    return cfg.ruta("runs") / (f"{fecha}-fast" if fast else fecha)
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = p.add_mutually_exclusive_group()
     g.add_argument("--only", choices=ETAPAS, help="correr sólo esta etapa")
     g.add_argument("--from", dest="desde", choices=ETAPAS, help="correr desde esta etapa")
     p.add_argument("--fast", action="store_true", help="saltear 4a y 4b")
-    p.add_argument("--fecha", default=date.today().isoformat(), help="carpeta runs/<fecha>")
+    p.add_argument("--fecha", default=date.today().isoformat(),
+                   help="carpeta runs/<fecha> (con --fast: runs/<fecha>-fast)")
     p.add_argument("--config", default=str(config_mod.RAIZ / "config" / "config.yaml"))
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args(argv)
@@ -371,7 +377,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
     cfg = config_mod.cargar(a.config)
-    run_dir = cfg.ruta("runs") / a.fecha
+    run_dir = carpeta_corrida(cfg, a.fecha, a.fast)
     etapa_0(cfg, run_dir)
     actualizar_run(run_dir, modo="fast (sin 4a/4b)" if a.fast else "completo")
     funcs = registro()

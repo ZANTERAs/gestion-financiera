@@ -58,8 +58,17 @@ def wacc_a_usar(fa, info: dict, pais: str, primas: dict[str, float], wacc_min: f
     return wacc_auto, max(wacc_auto + primas.get(pais, 0.0), wacc_min)
 
 
-def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None) -> dict:
+SECTOR_FINANCIERO = "Financial Services"
+NOTA_FINANCIERAS = "DCF y EV/EBITDA: no aplica a financieras"
+
+
+def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
+               sector: str | None = None) -> dict:
     """Valúa un CEDEAR sobre su subyacente y decide si pasa el filtro.
+
+    En financieras (sector "Financial Services") DCF y EV/EBITDA no aplican: el flujo
+    operativo de un banco incluye depósitos y préstamos y la "deuda" es su materia prima.
+    Quedan Graham y DDM, y rige igual la regla de mínimo 2 modelos.
 
     Returns:
         dict con valores monetarios en USD, WACC auto/usado, si el DCF aplicó,
@@ -78,14 +87,16 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
     # Se trata igual que un FCF no disponible: sin cash flow el repo no calcula DCF ni
     # Monte Carlo, y el composite promedia los modelos restantes.
     dcf_fuera = wacc_usado - fa.TERMINAL_GROWTH < v_cfg["dcf_margen_min"]
+    financiera = sector == SECTOR_FINANCIERO
     # Tope de crecimiento: con g ≥ WACC los flujos descontados crecen año a año.
     g_usado = min(v_cfg["crecimiento"], wacc_usado - v_cfg["crecimiento_margen"])
-    v = fa.valuate(info, None if dcf_fuera else cashflow, financials, growth_rate=g_usado,
+    v = fa.valuate(info, None if dcf_fuera or financiera else cashflow, financials, growth_rate=g_usado,
                    wacc=wacc_usado, years=v_cfg["anios"], include_mc=True, n_sims=v_cfg["simulaciones"])
     precio, mc = v["current_price"], v["mc"]
+    ev = None if financiera else v["ev_val"]
     # Mismo criterio que el composite del repo: un modelo vale si dio un número positivo.
     # El filtro usa la mediana: con 3-4 modelos, uno atípico (ej. DDM con Ke ≈ g) no la arrastra.
-    validos = [m for m in (v["dcf_val"], v["graham"], v["ddm_val"], v["ev_val"]) if m is not None and m > 0]
+    validos = [m for m in (v["dcf_val"], v["graham"], v["ddm_val"], ev) if m is not None and m > 0]
     n_modelos = len(validos)
     media, comp = (float(np.mean(validos)), float(np.median(validos))) if validos else (None, None)
     as_of = data.cargar_diario(und, cache).index.max().normalize()
@@ -96,7 +107,7 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
         "ticker": ticker, "underlying": und,
         "as_of": as_of,
         "precio": precio, "dcf": v["dcf_val"], "graham": v["graham"], "ddm": v["ddm_val"],
-        "ev_ebitda": v["ev_val"], "composite_media": media, "composite_mediana": comp, "n_modelos": n_modelos,
+        "ev_ebitda": ev, "composite_media": media, "composite_mediana": comp, "n_modelos": n_modelos,
         "wacc_auto": wacc_auto, "wacc_usado": wacc_usado, "g_usado": g_usado, "cierre_estados": cierre_estados,
         "wacc_ajustado": abs(wacc_usado - wacc_auto) > 1e-12, "dcf_aplica": v["dcf_val"] is not None,
         "mc_p10": mc and mc["p10"], "mc_p50": mc and mc["p50"], "mc_p90": mc and mc["p90"],
@@ -104,6 +115,8 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
         # Sin Monte Carlo (DCF no aplicable) P se imputa neutra (0,5) y queda marcada.
         "p_subvaluada": float(np.mean(mc["iv"] > precio)) if mc and precio else 0.5,
         "p_imputada": not (mc and precio),
+        "nota_modelos": NOTA_FINANCIERAS if financiera else
+                        ("DCF: WACC demasiado cerca del crecimiento terminal" if dcf_fuera else ""),
     }
 
     moneda, moneda_estados = info.get("currency") or "USD", info.get("financialCurrency")
@@ -129,8 +142,10 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
     return fila
 
 
-def run(tickers: list[str], cfg: Config) -> pd.DataFrame:
+def run(tickers: list[str], cfg: Config, sectores: pd.Series | None = None) -> pd.DataFrame:
     """Valúa cada ticker; una falla individual se registra y no corta la etapa.
+
+    `sectores` (ticker → sector, de fundamentals.parquet) activa la regla de financieras.
 
     Returns:
         DataFrame con ticker, underlying, as_of, valores en USD, upside,
@@ -140,14 +155,14 @@ def run(tickers: list[str], cfg: Config) -> pd.DataFrame:
     filas = []
     for t in tickers:
         try:
-            filas.append(valuar_uno(t, cfg, primas))
+            filas.append(valuar_uno(t, cfg, primas, None if sectores is None else sectores.get(t)))
         except Exception as e:
             log.warning("valuación de %s falló: %s", t, e)
             filas.append({"ticker": t, "underlying": cfg.underlying(t), "pasa": False,
                           "wacc_ajustado": False, "dcf_aplica": False, "p_imputada": False, "motivo": f"error: {type(e).__name__}: {e}"})
     out = pd.DataFrame(filas).reindex(columns=[
         "ticker", "underlying", "as_of", *MONETARIAS, "n_modelos", "wacc_auto", "wacc_usado", "g_usado", "wacc_ajustado",
-        "dcf_aplica", "cierre_estados", "upside", "p_subvaluada", "p_imputada", "pasa", "motivo"])
+        "dcf_aplica", "cierre_estados", "upside", "p_subvaluada", "p_imputada", "nota_modelos", "pasa", "motivo"])
     flotantes = MONETARIAS + ["wacc_auto", "wacc_usado", "g_usado", "upside", "p_subvaluada"]
     out["cierre_estados"] = pd.to_datetime(out["cierre_estados"])
     out["n_modelos"] = out["n_modelos"].fillna(0).astype(int)

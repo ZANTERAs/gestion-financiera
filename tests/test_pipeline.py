@@ -62,3 +62,16 @@ def test_etapa_1_es_idempotente(cfg, fake_yf):
 ])
 def test_etapas_a_correr(only, desde, fast, esperado):
     assert pipeline.etapas_a_correr(only, desde, fast) == esperado
+
+
+def test_fast_y_completa_escriben_en_carpetas_distintas(cfg, monkeypatch):
+    vistos = []
+    monkeypatch.setattr(pipeline, "registro", lambda: {"5": lambda c, rd, **k: vistos.append((rd, k))})
+    monkeypatch.setattr(pipeline, "commits_submodules", lambda raiz: {})
+    monkeypatch.setattr(pipeline.config_mod, "cargar", lambda ruta: cfg)
+    pipeline.main(["--only", "5", "--fecha", "2026-01-02"])
+    pipeline.main(["--only", "5", "--fecha", "2026-01-02", "--fast"])
+    (completa, _), (fast, kw) = vistos
+    assert completa.name == "2026-01-02" and fast.name == "2026-01-02-fast" and kw == {"fast": True}
+    assert json.loads((fast / "run.json").read_text(encoding="utf-8"))["modo"].startswith("fast")
+    assert json.loads((completa / "run.json").read_text(encoding="utf-8"))["modo"] == "completo"

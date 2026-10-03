@@ -44,3 +44,14 @@ def test_reporte_de_una_corrida_fast(cfg, cache_sintetico):  # noqa: F811
     pdf = (run_dir / "report.pdf").read_bytes()
     assert pdf.startswith(b"%PDF") and len(pdf) > 20_000
     assert json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["reporte"] == "report.pdf"
+
+
+def test_grupos_correlacionados_y_probabilidades():
+    n = ["A", "B", "C", "D", "E"]
+    c = pd.DataFrame(np.eye(5), index=n, columns=n)
+    for a, b, v in [("A", "B", 0.75), ("B", "C", 0.79), ("D", "E", 0.71), ("A", "D", 0.5)]:
+        c.loc[a, b] = c.loc[b, a] = v
+    assert build_report.grupos_correlacionados(c) == ["A–B–C: 0,75–0,79", "D–E: 0,71"]
+    assert build_report.prob(0.995) == ">99%" and build_report.prob(0.994) == "99%"
+    assert build_report.motivo_legible("ValueError: sin datos") == "sin datos en Yahoo"
+    assert build_report.categoria("upside mediana -3.1% bajo umbral") == build_report.categoria("upside mediana -70.7% bajo umbral")

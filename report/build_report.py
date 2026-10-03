@@ -49,6 +49,10 @@ DISCLAIMER = (
 LIMITACIONES = [
     "<b>Backtest:</b> riesgo de las posiciones actuales, no desempeño; sesgo de selección en contra en un filtro de valor.",
     "<b>Bandas del pronóstico 20d:</b> en el walk-forward cubren menos que lo nominal; se muestran siempre con su cobertura histórica.",
+    "<b>P(subvaluada):</b> sale del Monte Carlo del DCF solo (no de los demás modelos); sin DCF se imputa 0,5.",
+    "<b>Financieras:</b> en el sector Financial Services el DCF y EV/EBITDA no aplican (el flujo operativo incluye "
+    "depósitos y préstamos); quedan Graham y DDM, con el mínimo de 2 modelos. La regla alcanza también a medios de "
+    "pago (V, MA, PYPL, COIN), donde el DCF sí sería razonable.",
     "<b>Kd sin spread de crédito:</b> el costo de la deuda es la tasa libre de riesgo para todas las empresas.",
     "<b>Prima país:</b> se suma al WACC; al despejar Ke para el DDM queda amplificada por 1/0,70. "
     "AR (EMBI, spread de mercado diario) y el resto (Damodaran, default spread por rating) son medidas parecidas, no idénticas.",
@@ -67,6 +71,13 @@ def pct(x, dec: int = 1, signo: bool = False) -> str:
         return "—"
     s = f"{x * 100:{'+' if signo else ''}.{dec}f}%"
     return s.replace(".", ",").replace("-", "−")
+
+
+def prob(x) -> str:
+    """Probabilidad sin redondear a 100%: ≥ 0,995 se muestra como >99%."""
+    if x is None or pd.isna(x):
+        return "—"
+    return ">99%" if x >= 0.995 else pct(x, 0)
 
 
 def num(x, dec: int = 2) -> str:
@@ -142,10 +153,11 @@ def grafico_valor_y_drawdown(eq: pd.DataFrame) -> io.BytesIO:
         a1.annotate(f"{nombre} {num(eq[col].iloc[-1])}", (eq.index[-1], eq[col].iloc[-1]), xytext=(6, 0),
                     textcoords="offset points", va="center", fontsize=8, color=TINTA, annotation_clip=False)
         a2.plot(dd.index, dd[col], color=SERIE[col], linewidth=2, label=nombre)
-    a1.set_title("Valor (base 1, USD)", loc="left", fontsize=10)
+    a1.set_title("Valor histórico de las posiciones actuales (no es desempeño de la estrategia) — base 1, USD",
+                 loc="left", fontsize=10, pad=24)
     a2.set_title("Drawdown", loc="left", fontsize=10)
     a2.yaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda x, _: pct(x, 0)))
-    a1.legend(frameon=False, fontsize=8, loc="upper left", ncol=3)
+    a1.legend(frameon=False, fontsize=8, loc="lower left", bbox_to_anchor=(0, 1.0), ncol=3, borderaxespad=0.2)
     for ax in (a1, a2):
         ax.tick_params(labelsize=8)
         _ejes_limpios(ax, "y")
@@ -229,6 +241,36 @@ def _cargar(run_dir: Path) -> dict:
     }
 
 
+def resumen_ejecutivo(d: dict, est: Estilos) -> list:
+    """Cifras clave arriba de todo: posiciones, bloques, perfil de riesgo, alertas y entradas escalonadas."""
+    w, r = d["pesos"], d["riesgo"]
+    bloque = w.groupby("bloque").peso.sum()
+    con_peso = w[(w.bloque != "liquidez") & (w.peso > 0)]
+    alertas = int((w.alerta.fillna("").str.contains("revisar") & (w.peso > 0)).sum())
+    escalonadas = int((w.entrada_escalonada.astype(str) == "True").sum())
+    perfil, m = r["perfil"], r["cartera"]
+    dentro = "DENTRO del perfil" if r["dentro_del_perfil"] else "FUERA del perfil"
+    celdas = [
+        ("Posiciones", f"{len(con_peso)}", f"{int((con_peso.bloque == 'cedear').sum())} CEDEARs + "
+                                           f"{int((con_peso.bloque == 'local').sum())} Panel Líder"),
+        ("CEDEARs / Panel Líder / liquidez", f"{pct(bloque.get('cedear', 0), 0)} / {pct(bloque.get('local', 0), 0)} / "
+                                             f"{pct(bloque.get('liquidez', 0), 1)}", "del total de la cartera"),
+        (f"Perfil {perfil['nombre']}", dentro,
+         f"vol {pct(m['Volatilidad_anualizada'])} (máx {pct(perfil['vol_max'], 0)}) · "
+         f"drawdown {pct(m['Max_drawdown'])} (máx {pct(perfil['drawdown_max'], 0)})"),
+        ("Revisar manualmente", f"{alertas}", "upside > 100% con peso"),
+        ("Entradas escalonadas", f"{escalonadas}", "50% ahora, 50% en una semana"),
+    ]
+    grande = ParagraphStyle("grande", parent=est.p, fontName=f"{est.fuente}-Bold", fontSize=14, leading=17)
+    fila = [[Paragraph(t, est.chico), Paragraph(v, grande), Paragraph(s, est.chico)] for t, v, s in celdas]
+    caja = Table([[Table([[c] for c in f], style=[("LEFTPADDING", (0, 0), (-1, -1), 0)]) for f in fila]],
+                 colWidths=[4 * cm, 6.2 * cm, 6.6 * cm, 4 * cm, 4.4 * cm])
+    caja.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), "#f0efec"), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                              ("LINEAFTER", (0, 0), (-2, -1), 0.5, SUPERFICIE),
+                              ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
+    return [caja, Spacer(1, 6)]
+
+
 def seccion_resumen(d: dict, cfg: Config, est: Estilos) -> list:
     run, w, val, heat = d["run"], d["pesos"], d["val"], d["heat"]
     universo = int((cfg.universo.tipo == "cedear").sum())
@@ -248,6 +290,7 @@ def seccion_resumen(d: dict, cfg: Config, est: Estilos) -> list:
     pares = ", ".join(f"{a}/{b}" for a, b, _ in cfg["ingesta"]["ccl_pares"])
     return [
         Paragraph(f"Reporte de cartera — {run['fecha']}", est.h1),
+        *resumen_ejecutivo(d, est),
         Paragraph(f"Hash de config <font name='{est.fuente}'>{run['config_hash'][:12]}</font> · perfil de riesgo "
                   f"<b>{cfg['riesgo']['perfil']}</b> · modo <b>{run.get('modo', 'completo')}</b> · valores en USD.", est.p),
         Paragraph("Resumen", est.h2),
@@ -266,6 +309,8 @@ def seccion_cartera(d: dict, cfg: Config, est: Estilos) -> list:
     w = d["pesos"]
     liq = w[w.bloque == "liquidez"].iloc[0]
     filas = [["Ticker", "Bloque", "Sector", "S", "Peso", "Motivo", "Alerta", "Entrada escalonada"]]
+    orden = {"cedear": 0, "local": 1, "liquidez": 2}
+    w = w.assign(_o=w.bloque.map(orden)).sort_values(["_o", "peso"], ascending=[True, False])
     for r in w.itertuples():
         filas.append([_b(r.ticker, est), r.bloque, r.sector if isinstance(r.sector, str) else "",
                       num(r.score, 3), pct(r.peso, 2), es(r.motivo), es(r.alerta),
@@ -276,6 +321,7 @@ def seccion_cartera(d: dict, cfg: Config, est: Estilos) -> list:
     return [
         PageBreak(), Paragraph("Cartera", est.h2),
         tabla(filas, est, [2.3 * cm, 1.6 * cm, 3.6 * cm, 1.4 * cm, 1.6 * cm, 4.4 * cm, 6.4 * cm, 2.9 * cm]),
+        Paragraph("Ordenada por peso: CEDEARs, después el bloque Panel Líder y al final la liquidez.", est.chico),
         Spacer(1, 4),
         Paragraph(f"<b>Liquidez:</b> {pct(liq.peso, 1)} — {es(liq.motivo) or 'sin recortes'} (lo que los topes de "
                   f"{pct(cfg['cartera']['tope_activo'], 0)} por activo y {pct(cfg['cartera']['tope_sector'], 0)} por "
@@ -300,8 +346,10 @@ def seccion_tickers(d: dict, est: Estilos) -> list:
                 "Timing 1 sem: score / P50", "Entrada esc."]]
     for t in tickers:
         v = val.loc[t]
-        p_sub = pct(v.p_subvaluada, 0) + (" (imputada)" if v.p_imputada else "")
-        v_filas.append([_b(t, est), num(v.precio), num(v.dcf), num(v.graham), num(v.ev_ebitda), num(v.ddm),
+        p_sub = prob(v.p_subvaluada) + (" (imputada)" if v.p_imputada else "")
+        fin = "financieras" in es(v.get("nota_modelos"))
+        na = lambda x: "no aplica" if fin else num(x)
+        v_filas.append([_b(t, est), num(v.precio), na(v.dcf), num(v.graham), na(v.ev_ebitda), num(v.ddm),
                         num(v.composite_mediana), v.n_modelos, pct(v.upside, 0, True), p_sub, pct(v.wacc_usado, 1),
                         pct(v.g_usado, 1), num(heat.loc[t, "heat"], 1)])
         if t in fc.index and pd.notna(fc.loc[t].get("p50")):
@@ -363,18 +411,76 @@ def seccion_riesgo(d: dict, est: Estilos) -> list:
         Image(grafico_valor_y_drawdown(eq), width=19.5 * cm, height=10.6 * cm),
         PageBreak(),
         KeepTogether([Image(grafico_correlaciones(corr), width=17 * cm, height=13.7 * cm),
+                      Paragraph("<b>Pares con correlación > 0,7:</b> " + ("; ".join(grupos_correlacionados(corr))
+                                or "ninguno") + ".", est.p),
                       Paragraph("La liquidez (retorno constante) queda fuera de la matriz: su correlación no está definida.", est.chico)]),
     ]
 
 
+def grupos_correlacionados(corr: pd.DataFrame, umbral: float = 0.7) -> list[str]:
+    """Componentes conexas de los pares con correlación > umbral, con el rango de esos pares.
+
+    Ej.: ["BP–SHEL–TTE: 0,75–0,79"]. Ordenados por la correlación máxima del grupo.
+    """
+    nombres = list(corr.index)
+    pares = [(a, b, corr.at[a, b]) for i, a in enumerate(nombres) for b in nombres[i + 1:] if corr.at[a, b] > umbral]
+    grupo = {n: {n} for n in nombres}
+    for a, b, _ in pares:
+        union = grupo[a] | grupo[b]
+        for n in union:
+            grupo[n] = union
+    salida = []
+    for g in {frozenset(x) for x in grupo.values() if len(x) > 1}:
+        vals = [v for a, b, v in pares if a in g and b in g]
+        miembros = "–".join(n for n in nombres if n in g)
+        rango = num(min(vals)) if min(vals) == max(vals) else f"{num(min(vals))}–{num(max(vals))}"
+        salida.append((max(vals), f"{miembros}: {rango}"))
+    return [t for _, t in sorted(salida, reverse=True)]
+
+
+ETAPAS = {"1": "1 · ingesta", "2": "2 · screening", "3": "3 · valuación", "4a": "4a · pronóstico", "5": "5 · cartera"}
+
+
+def motivo_legible(m: str) -> str:
+    """Traduce mensajes técnicos (excepciones) a texto legible."""
+    if m.startswith("ValueError: sin datos") or m.startswith("sin info"):
+        return "sin datos en Yahoo"
+    if m.startswith("error: "):
+        return "error al calcular (" + m.split(": ", 2)[-1] + ")"
+    return es(m)
+
+
+def categoria(m: str) -> str:
+    """Agrupa motivos con números distintos en una categoría (para el resumen)."""
+    m = motivo_legible(m)
+    for clave, cat in [("upside mediana", "upside (mediana) por debajo del 10%"),
+                       ("estados en ", "estados contables en otra moneda que la cotización"),
+                       ("estados de ", "estados contables de más de 16 meses"),
+                       ("fuera del top", "aprobado, fuera del top 10 por prioridad"),
+                       ("un solo modelo", "menos de 2 modelos de valuación válidos")]:
+        if clave in m:
+            return cat
+    return m
+
+
 def seccion_exclusiones(d: dict, est: Estilos) -> list:
+    exc = d["run"]["excluidos"]
+    resumen = pd.Series({t: (ETAPAS.get(e["etapa"], e["etapa"]), categoria(e["motivo"])) for t, e in exc.items()})
+    conteo = resumen.value_counts().sort_index()
+    filas = [["Etapa", "Motivo", "Tickers"]] + [[et, mot, n] for (et, mot), n in conteo.items()]
+    return [PageBreak(), Paragraph(f"Exclusiones ({len(exc)})", est.h2),
+            Paragraph("Tickers que no llegaron a la cartera, agrupados por etapa y motivo. El listado completo, "
+                      "ticker por ticker, está en el anexo al final.", est.p),
+            Spacer(1, 4), tabla(filas, est, [3.5 * cm, 12 * cm, 2 * cm])]
+
+
+def seccion_anexo(d: dict, est: Estilos) -> list:
     exc = d["run"]["excluidos"]
     filas = [["Ticker", "Etapa", "Motivo"]]
     for t, e in sorted(exc.items(), key=lambda x: (x[1]["etapa"], x[0])):
-        filas.append([_b(t, est), e["etapa"], es(e["motivo"])])
-    return [PageBreak(), Paragraph(f"Exclusiones ({len(exc)})", est.h2),
-            Paragraph("Tickers que no llegaron a la cartera, con la etapa y el motivo registrados en run.json.", est.p),
-            Spacer(1, 4), tabla(filas, est, [2.2 * cm, 1.5 * cm, 21 * cm], larga=True)]
+        filas.append([_b(t, est), ETAPAS.get(e["etapa"], e["etapa"]), motivo_legible(e["motivo"])])
+    return [PageBreak(), Paragraph("Anexo — exclusiones ticker por ticker", est.h2),
+            tabla(filas, est, [3 * cm, 3.2 * cm, 18.5 * cm], larga=True)]
 
 
 def seccion_cierre(raiz: Path, est: Estilos) -> list:
@@ -410,7 +516,8 @@ def construir(run_dir: Path, cfg: Config) -> Path:
         canvas.restoreState()
 
     historia = (seccion_resumen(d, cfg, est) + seccion_cartera(d, cfg, est) + seccion_tickers(d, est)
-                + seccion_riesgo(d, est) + seccion_exclusiones(d, est) + seccion_cierre(cfg.raiz, est))
+                + seccion_riesgo(d, est) + seccion_exclusiones(d, est) + seccion_cierre(cfg.raiz, est)
+                + seccion_anexo(d, est))
     doc.build(historia, onFirstPage=pie, onLaterPages=pie)
     log.info("reporte: %s", salida)
     return salida

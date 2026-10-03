@@ -89,6 +89,7 @@ VALUACION = DataFrameSchema(
         "upside": Column(float, Check.ge(-1), nullable=True),
         "p_subvaluada": Column(float, Check.in_range(0, 1), nullable=True),
         "p_imputada": Column(bool),            # sin Monte Carlo → P = 0,5 (neutro)
+        "nota_modelos": Column(str, nullable=True),   # modelos que no aplican y por qué
         "pasa": Column(bool),
         "motivo": Column(str, nullable=True),
     },

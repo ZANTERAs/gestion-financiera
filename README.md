@@ -59,10 +59,10 @@ python pipeline.py -v               # logging DEBUG (incluye la salida de los re
 python -m pytest -q                 # tests (sin red)
 ```
 
-Ojo: `--fast` y una corrida completa del mismo día escriben en la misma carpeta
-`runs/<fecha>/`; `run.json → modo` y el encabezado del reporte dicen cuál fue.
+La corrida completa escribe en `runs/<fecha>/` y `--fast` en `runs/<fecha>-fast/`: un `--fast`
+nunca pisa una corrida completa. `run.json → modo` y el encabezado del reporte lo repiten.
 
-**Salidas** (`runs/<fecha>/`, git-ignored): `run.json` (config, hash, commits de submodules,
+**Salidas** (`runs/<fecha>/` o `runs/<fecha>-fast/`, git-ignored): `run.json` (config, hash, commits de submodules,
 modo, exclusiones con etapa y motivo, liquidez, riesgo), `prices_usd.parquet`, `ccl.parquet`,
 `fundamentals.parquet`, `heat_scores.parquet`, `valuation.parquet`, `forecast_20d.parquet`,
 `timing.parquet`, `weights.csv`, `risk.json`, `report.pdf`.
@@ -173,6 +173,11 @@ punta a punta (ver `FUTURE_IMPROVEMENTS.md`).
 - **Piso de WACC:** `wacc_min = 0.07`, para betas no confiables (negativas o casi nulas).
 - **Tope de crecimiento:** `g_usado = min(crecimiento, wacc_usado − 0.02)`; con `g ≥ WACC` los
   flujos descontados del DCF crecerían año a año.
+- **Financieras:** en el sector `Financial Services` el DCF y EV/EBITDA no aplican
+  (`dcf_aplica = False`, `nota_modelos: no aplica a financieras`): el flujo operativo de un banco
+  incluye depósitos y préstamos y su "deuda" es materia prima, así que ambos modelos dan valores sin
+  sentido (ej. BBAS3: DCF 25 veces el precio). Quedan Graham y DDM; sin DCF no hay Monte Carlo y
+  P(subvaluada) se imputa 0,5. La regla alcanza también a medios de pago (V, MA, PYPL, COIN).
 - **Mínimo de modelos:** si el composite tiene menos de 2 modelos válidos (valor > 0), el
   ticker no pasa (`motivo: composite con un solo modelo`); `n_modelos` queda en `valuation.parquet`.
 - **Estados viejos:** si el último cierre contable tiene más de 16 meses respecto del último

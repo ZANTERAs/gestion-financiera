@@ -251,3 +251,21 @@ def test_upside_usa_la_mediana_y_no_la_arrastra_un_atipico(cfg, cache_sintetico,
     assert fila["composite_media"] == pytest.approx(225.0)   # la media daría +125% y pasaría
     assert fila["composite_mediana"] == pytest.approx(102.5)
     assert fila["upside"] == pytest.approx(0.025) and not fila["pasa"]
+
+
+# ── financieras ───────────────────────────────────────────────────────────────
+
+def test_financieras_sin_dcf_ni_ev_ebitda(cfg, cache_sintetico):
+    _con_info(cfg, "AAPL", dividendRate=4.0)
+    normal = valuation.valuar_uno("AAPL", cfg, sector="Technology")
+    assert normal["dcf_aplica"] and normal["ev_ebitda"] is not None and normal["n_modelos"] == 4
+    fin = valuation.valuar_uno("AAPL", cfg, sector="Financial Services")
+    assert not fin["dcf_aplica"] and fin["dcf"] is None and fin["ev_ebitda"] is None
+    assert fin["nota_modelos"] == "DCF y EV/EBITDA: no aplica a financieras"
+    assert fin["n_modelos"] == 2 and fin["p_imputada"]                     # Graham y DDM; sin Monte Carlo
+    assert fin["composite_mediana"] == pytest.approx((fin["graham"] + fin["ddm"]) / 2)
+
+
+def test_financiera_con_un_solo_modelo_no_pasa(cfg, cache_sintetico):
+    fin = valuation.valuar_uno("AAPL", cfg, sector="Financial Services")    # sin dividendo: sólo Graham
+    assert fin["n_modelos"] == 1 and not fin["pasa"] and fin["motivo"] == "composite con un solo modelo"
