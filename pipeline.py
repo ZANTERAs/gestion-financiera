@@ -169,33 +169,44 @@ def etapa_2(cfg: Config, run_dir: Path) -> None:
     tickers = [t for t in cfg.universo.query("tipo == 'cedear'").cedear if t not in excl]
     df = heat.run(tickers, cfg)
     df.to_parquet(run_dir / "heat_scores.parquet")
-    log.info("etapa 2 lista: top %d = %s", cfg["screening"]["top_n"],
-             ", ".join(df.ticker.head(cfg["screening"]["top_n"])))
+    log.info("etapa 2 lista: %d CEDEARs; top 10 de heat = %s", len(df), ", ".join(df.ticker.head(10)))
 
 
-def etapa_3(cfg: Config, run_dir: Path) -> None:
-    """Valuación del top N; marca quién pasa el filtro de upside / P(subvaluada)."""
-    from adapters import valuation
-
-    heat_df = schemas.HEAT.validate(pd.read_parquet(run_dir / "heat_scores.parquet"))
-    top = heat_df.nsmallest(cfg["screening"]["top_n"], "rank").ticker.tolist()
-    df = valuation.run(top, cfg)
-    df.to_parquet(run_dir / "valuation.parquet")
-    actualizar_run(run_dir, etapa="3", excluidos={
-        r.ticker: {"etapa": "3", "motivo": r.motivo} for r in df.itertuples() if not r.pasa})
-    log.info("etapa 3 lista: pasan %s", ", ".join(df.loc[df.pasa, "ticker"]) or "ninguno")
-
-
-def candidatos(run_dir: Path, cfg: Config) -> pd.DataFrame:
-    """CEDEARs que pasaron la etapa 3, con heat, upside, sector y score S."""
+def aprobados(run_dir: Path, cfg: Config) -> pd.DataFrame:
+    """Aprobados de la etapa 3 con heat, sector, prioridad del embudo y score S, ordenados por prioridad."""
     from portfolio import build
 
     val = schemas.VALUACION.validate(pd.read_parquet(run_dir / "valuation.parquet"))
     heat = schemas.HEAT.validate(pd.read_parquet(run_dir / "heat_scores.parquet"))
-    c = val.loc[val.pasa, ["ticker", "upside"]].merge(heat[["ticker", "heat"]], on="ticker")
+    c = val.loc[val.pasa, ["ticker", "upside", "p_subvaluada"]].merge(heat[["ticker", "heat"]], on="ticker")
     c["sector"] = c.ticker.map(cfg.universo.set_index("cedear")["sector"])
+    c["prioridad"] = build.prioridad(c) if len(c) else []
     c["score"] = build.score(c, cfg) if len(c) else []
-    return c
+    return c.sort_values("prioridad", ascending=False, ignore_index=True)
+
+
+def etapa_3(cfg: Config, run_dir: Path) -> None:
+    """Valuación de todo el universo screeneado; filtro por upside y embudo al top N por prioridad."""
+    from adapters import valuation
+
+    heat_df = schemas.HEAT.validate(pd.read_parquet(run_dir / "heat_scores.parquet"))
+    df = valuation.run(heat_df.ticker.tolist(), cfg)
+    df.to_parquet(run_dir / "valuation.parquet")
+    ap = aprobados(run_dir, cfg)
+    n = cfg["screening"]["top_n_pronostico"]
+    excluidos = {r.ticker: {"etapa": "3", "motivo": r.motivo} for r in df.itertuples() if not r.pasa}
+    excluidos |= {t: {"etapa": "3", "motivo": f"aprobado pero fuera del top {n} por prioridad"}
+                  for t in ap.ticker.iloc[n:]}
+    actualizar_run(run_dir, etapa="3", excluidos=excluidos, top_pronostico=ap.ticker.head(n).tolist())
+    log.info("etapa 3 lista: %d/%d aprobados; top %d = %s", len(ap), len(df), n,
+             ", ".join(ap.ticker.head(n)) or "ninguno")
+
+
+def candidatos(run_dir: Path, cfg: Config) -> pd.DataFrame:
+    """Top N del embudo (run.json:top_pronostico): los que entran a la cartera."""
+    top = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["top_pronostico"]
+    ap = aprobados(run_dir, cfg)
+    return ap[ap.ticker.isin(top)].reset_index(drop=True)
 
 
 def etapa_5(cfg: Config, run_dir: Path) -> None:

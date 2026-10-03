@@ -13,22 +13,28 @@ LIQUIDEZ = "LIQUIDEZ"
 EPS = 1e-9
 
 
-def _minmax(s: pd.Series) -> pd.Series:
-    """Min-max a 0–1 entre candidatos; sin dispersión (o un solo candidato) → 0,5."""
-    rango = s.max() - s.min()
-    return (s - s.min()) / rango if rango > EPS else pd.Series(0.5, index=s.index)
+def componente_valuacion(cands: pd.DataFrame) -> pd.Series:
+    """clip(upside_mediana, 0, 1) × P(subvaluada), en escala absoluta (no depende de otros candidatos).
+
+    Sin Monte Carlo (DCF no aplicable) P es NaN y el componente vale 0: sin confianza medible.
+    """
+    return cands["upside"].clip(0, 1) * cands["p_subvaluada"].fillna(0)
+
+
+def prioridad(cands: pd.DataFrame) -> pd.Series:
+    """Orden del embudo tras la etapa 3: 0,5 · heat/100 + 0,5 · componente de valuación."""
+    return 0.5 * cands["heat"] / 100 + 0.5 * componente_valuacion(cands)
 
 
 def score(cands: pd.DataFrame, cfg: Config) -> pd.Series:
-    """Score combinado S en 0–1 a partir de heat (0–100) y upside.
+    """Score combinado S en 0–1 a partir de heat (0–100) y el componente de valuación.
 
     ponytail: sin etapa 4a todavía; los pesos de heat y val se renormalizan para
     sumar 1 (0,5/0,5). El término P50·conf entra cuando exista forecast_20d.parquet.
     """
     s = cfg["score"]
     w_heat, w_val = s["peso_heat"], s["peso_val"]
-    total = w_heat + w_val
-    return (w_heat * cands["heat"] / 100 + w_val * _minmax(cands["upside"])) / total
+    return (w_heat * cands["heat"] / 100 + w_val * componente_valuacion(cands)) / (w_heat + w_val)
 
 
 def construir(cands: pd.DataFrame, cfg: Config, tope_activo: float | None = None,

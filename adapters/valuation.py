@@ -115,12 +115,9 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
     elif n_modelos < 2:
         fila.update(pasa=False, motivo="composite con un solo modelo")
     else:
-        up_ok = fila["upside"] >= v_cfg["upside_min"]
-        p_ok = not np.isnan(fila["p_subvaluada"]) and fila["p_subvaluada"] >= v_cfg["prob_subvaluada_min"]
-        fila.update(pasa=bool(up_ok or p_ok),
-                    motivo="" if up_ok or p_ok else
-                    f"upside {fila['upside']:+.1%} y P(subvaluada) "
-                    f"{'s/d' if np.isnan(fila['p_subvaluada']) else format(fila['p_subvaluada'], '.2f')} bajo umbral")
+        # Sólo la mediana decide: P(subvaluada) sale del DCF solo y no puede ganarle (entra al score).
+        up_ok = bool(fila["upside"] >= v_cfg["upside_min"])
+        fila.update(pasa=up_ok, motivo="" if up_ok else f"upside mediana {fila['upside']:+.1%} bajo umbral")
 
     tasa = _tasa_usd(moneda, cache)
     for col in MONETARIAS:

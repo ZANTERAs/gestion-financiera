@@ -93,10 +93,10 @@ def test_valuacion_filtra_y_convierte_a_usd(cfg, cache_sintetico):
 
 
 @pytest.mark.parametrize("composite,iv,pasa", [
-    (115.0, [50.0] * 10, True),               # upside 15%, P(sub)=0 → pasa por upside
-    (105.0, [110.0] * 6 + [50.0] * 4, True),  # upside 5%, P(sub)=0.6 → pasa por probabilidad
-    (105.0, [110.0] * 4 + [50.0] * 6, False), # upside 5%, P(sub)=0.4 → no pasa
+    (115.0, [50.0] * 10, True),               # upside 15%, P(sub)=0 → pasa (sólo decide el upside)
+    (105.0, [110.0] * 10, False),             # upside 5%, P(sub)=1 → no pasa: P ya no es una vía
     (110.0, [50.0] * 10, True),               # upside exactamente 10% → pasa (≥)
+    (109.0, [110.0] * 6 + [50.0] * 4, False), # justo debajo del umbral
 ])
 def test_regla_del_filtro(cfg, cache_sintetico, monkeypatch, composite, iv, pasa):
     fa = importar_vendor("valuation", "fundamental_analysis")
@@ -129,7 +129,15 @@ def test_etapas_2_y_3_registran_excluidos_por_etapa(cfg, cache_sintetico):
     run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
     assert run["excluidos"]["BAS"]["etapa"] == "3"
     assert run["excluidos"]["ROTO"]["etapa"] == "1"
-    assert "AAPL" not in run["excluidos"]
+    assert "AAPL" not in run["excluidos"] and run["top_pronostico"] == ["AAPL"]
+
+    # embudo: un aprobado fuera del top N queda registrado con motivo y no llega a la cartera
+    cfg["screening"]["top_n_pronostico"] = 0
+    pipeline.etapa_3(cfg, run_dir)
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert run["top_pronostico"] == [] and "fuera del top 0" in run["excluidos"]["AAPL"]["motivo"]
+    assert pipeline.candidatos(run_dir, cfg).empty
+    cfg["screening"]["top_n_pronostico"] = 10
 
     # re-correr la 2 después de la 3 no arrastra exclusiones de la 3 (idempotente)
     pipeline.etapa_2(cfg, run_dir)

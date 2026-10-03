@@ -70,8 +70,17 @@ def test_topes_endurecidos_por_parametro(cfg_cartera):
     assert activos.groupby("sector").peso.sum().max() <= 0.24 + 1e-9
 
 
-def test_score_normaliza_heat_y_upside(cfg_cartera):
-    c = pd.DataFrame({"heat": [80.0, 40.0], "upside": [0.5, 0.1]})
-    assert build.score(c, cfg_cartera).tolist() == pytest.approx([0.5 * 0.8 + 0.5 * 1, 0.5 * 0.4 + 0])
-    uno = pd.DataFrame({"heat": [60.0], "upside": [0.3]})                # un candidato → val = 0,5
-    assert build.score(uno, cfg_cartera).iloc[0] == pytest.approx(0.5 * 0.6 + 0.5 * 0.5)
+def test_score_absoluto_upside_por_confianza(cfg_cartera):
+    c = pd.DataFrame({"heat": [80.0, 40.0, 50.0], "upside": [0.5, 1.8, 0.3], "p_subvaluada": [0.8, 1.0, None]})
+    # val = clip(upside, 0, 1) × P; upside > 100% se recorta a 1; sin P (sin MC) → 0
+    assert build.componente_valuacion(c).tolist() == pytest.approx([0.4, 1.0, 0.0])
+    assert build.score(c, cfg_cartera).tolist() == pytest.approx([0.5 * 0.8 + 0.5 * 0.4, 0.5 * 0.4 + 0.5, 0.25])
+    assert build.prioridad(c).tolist() == pytest.approx(build.score(c, cfg_cartera).tolist())  # sin 4a coinciden
+
+
+def test_score_no_depende_de_los_otros_candidatos(cfg_cartera):
+    a = pd.DataFrame({"heat": [70.0], "upside": [0.25], "p_subvaluada": [0.6]})
+    otros = pd.DataFrame({"heat": [10.0, 95.0], "upside": [3.0, 0.11], "p_subvaluada": [0.99, 0.2]})
+    solo = build.score(a, cfg_cartera).iloc[0]
+    assert build.score(pd.concat([a, otros], ignore_index=True), cfg_cartera).iloc[0] == pytest.approx(solo)
+    assert build.score(pd.concat([otros, a], ignore_index=True), cfg_cartera).iloc[-1] == pytest.approx(solo)

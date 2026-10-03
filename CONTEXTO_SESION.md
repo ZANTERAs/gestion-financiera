@@ -20,7 +20,7 @@
 | 5. Etapas 4a y 4b con caché de modelos | pendiente |
 | 6. Reporte, CLI completa, README | pendiente |
 
-Tests: `python -m pytest -q` → **48 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **49 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
@@ -199,7 +199,10 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
 - Etapa 5: S = heat/100 y minmax(upside) renormalizados 0,5/0,5 (sin 4a). Topes duros 10%/30% (sector incluye
   bloque local). Lo recortado → fila LIQUIDEZ con motivo, **sin redistribuir**. run.json: `liquidez {peso, motivo}`.
   Corrida 2026-10-03: BP/CVX/TTE 8% c/u (Energía al 30% con PAMP), CRM 10%, local 20%, LIQUIDEZ 46%.
-  El usuario pidió ver weights.csv **antes** de seguir con el puente a R. Después: submodule, etapa 3, tabla con detalle por modelo,
+- 2026-10-03 (decisión): filtro etapa 3 = sólo `upside_mediana ≥ 0.10` (P ya no es vía). Etapas 2-3 sobre todo el
+  universo; prioridad = 0,5·heat/100 + 0,5·clip(upside,0,1)·P (P NaN → 0); top 10 (`screening.top_n_pronostico`)
+  → run.json `top_pronostico`, que es lo que entra a 4a/4b **y a la cartera** (supuesto mío, confirmar).
+  Corrida: 23/137 aprueban; LIQUIDEZ 2%. Después: submodule, etapa 3, tabla con detalle por modelo,
   n_modelos y g_usado, y esperar OK para el paso 4.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
 - Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).
