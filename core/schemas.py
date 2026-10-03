@@ -66,6 +66,7 @@ VALUACION = DataFrameSchema(
         **_BASE,
         **{c: Column(float, Check.ge(0), nullable=True) for c in
            ["precio", "dcf", "graham", "ddm", "ev_ebitda", "composite", "mc_p10", "mc_p50", "mc_p90"]},
+        "n_modelos": Column(int, Check.in_range(0, 4)),   # modelos con valor > 0 en el composite
         "wacc_auto": Column(float, nullable=True),
         "wacc_usado": Column(float, nullable=True),
         "g_usado": Column(float, nullable=True),

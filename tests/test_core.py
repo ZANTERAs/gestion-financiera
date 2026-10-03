@@ -139,3 +139,10 @@ def test_info_estados_y_earnings_ida_y_vuelta(tmp_path, fake_yf):
 def test_cargar_sin_cache_falla_claro(tmp_path):
     with pytest.raises(FileNotFoundError, match="etapa 1"):
         data.cargar_diario("NADA", tmp_path)
+
+
+def test_universo_real_marca_prima_pendiente():
+    """Sin prima cargada y fuera de US → prima_pendiente (regla del README)."""
+    cfg = config_mod.cargar()
+    sin_prima = ~cfg.universo.pais.isin(["US", *cfg["valuacion"]["prima_pais"]])
+    assert (cfg.universo.prima_pendiente == sin_prima).all()

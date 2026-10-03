@@ -102,7 +102,7 @@ def test_regla_del_filtro(cfg, cache_sintetico, monkeypatch, composite, iv, pasa
     fa = importar_vendor("valuation", "fundamental_analysis")
     iv = np.array(iv)
     monkeypatch.setattr(fa, "valuate", lambda *a, **k: {
-        "current_price": 100.0, "composite": composite, "dcf_val": None, "graham": None, "ddm_val": None,
+        "current_price": 100.0, "composite": composite, "dcf_val": composite, "graham": None, "ddm_val": None,
         "ev_val": composite, "wacc": 0.09, "mc": {"iv": iv, "p10": 1.0, "p50": 1.0, "p90": 1.0}})
     fila = valuation.valuar_uno("AAPL", cfg)
     assert fila["pasa"] is pasa
@@ -212,3 +212,13 @@ def test_estados_viejos_no_pasan(cfg, cache_sintetico):
         fila = valuation.valuar_uno("AAPL", cfg)
         assert fila["pasa"] is pasa, fila["motivo"]
         assert ("meses" in fila["motivo"]) is not pasa
+
+
+def test_composite_con_un_solo_modelo_no_pasa(cfg, cache_sintetico):
+    fila = valuation.valuar_uno("AAPL", cfg)                # DCF, Graham y EV/EBITDA
+    assert fila["n_modelos"] == 3 and fila["pasa"]
+    _con_info(cfg, "AAPL", trailingEps=-1.0, ebitda=-1.0)  # Graham y EV/EBITDA fuera
+    data._guardar(_estados(20e9, -5e9, -1.0)[1], cfg.ruta("cache") / "estados" / "AAPL_financials.parquet")
+    fila = valuation.valuar_uno("AAPL", cfg)
+    assert fila["n_modelos"] == 1
+    assert not fila["pasa"] and fila["motivo"] == "composite con un solo modelo"

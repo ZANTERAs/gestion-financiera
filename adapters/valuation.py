@@ -82,6 +82,9 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
     v = fa.valuate(info, None if dcf_fuera else cashflow, financials, growth_rate=g_usado,
                    wacc=wacc_usado, years=v_cfg["anios"], include_mc=True, n_sims=v_cfg["simulaciones"])
     precio, comp, mc = v["current_price"], v["composite"], v["mc"]
+    # Mismo criterio que el composite del repo: un modelo vale si dio un número positivo.
+    n_modelos = sum(1 for m in (v["dcf_val"], v["graham"], v["ddm_val"], v["ev_val"])
+                    if m is not None and m > 0)
     as_of = data.cargar_diario(und, cache).index.max().normalize()
     cierre_estados = pd.to_datetime(cashflow.columns).max() if cashflow is not None and not cashflow.empty else None
     meses_estados = (as_of - cierre_estados).days / 30.44 if cierre_estados is not None else None
@@ -90,7 +93,7 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
         "ticker": ticker, "underlying": und,
         "as_of": as_of,
         "precio": precio, "dcf": v["dcf_val"], "graham": v["graham"], "ddm": v["ddm_val"],
-        "ev_ebitda": v["ev_val"], "composite": comp,
+        "ev_ebitda": v["ev_val"], "composite": comp, "n_modelos": n_modelos,
         "wacc_auto": wacc_auto, "wacc_usado": wacc_usado, "g_usado": g_usado, "cierre_estados": cierre_estados,
         "wacc_ajustado": abs(wacc_usado - wacc_auto) > 1e-12, "dcf_aplica": v["dcf_val"] is not None,
         "mc_p10": mc and mc["p10"], "mc_p50": mc and mc["p50"], "mc_p90": mc and mc["p90"],
@@ -107,6 +110,8 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None)
         fila.update(pasa=False, motivo=f"estados de {cierre_estados:%Y-%m} ({meses_estados:.0f} meses)")
     elif not precio or comp is None:
         fila.update(pasa=False, motivo="sin precio o sin ningún modelo aplicable")
+    elif n_modelos < 2:
+        fila.update(pasa=False, motivo="composite con un solo modelo")
     else:
         up_ok = fila["upside"] >= v_cfg["upside_min"]
         p_ok = not np.isnan(fila["p_subvaluada"]) and fila["p_subvaluada"] >= v_cfg["prob_subvaluada_min"]
@@ -139,10 +144,11 @@ def run(tickers: list[str], cfg: Config) -> pd.DataFrame:
             filas.append({"ticker": t, "underlying": cfg.underlying(t), "pasa": False,
                           "wacc_ajustado": False, "dcf_aplica": False, "motivo": f"error: {type(e).__name__}: {e}"})
     out = pd.DataFrame(filas).reindex(columns=[
-        "ticker", "underlying", "as_of", *MONETARIAS, "wacc_auto", "wacc_usado", "g_usado", "wacc_ajustado",
+        "ticker", "underlying", "as_of", *MONETARIAS, "n_modelos", "wacc_auto", "wacc_usado", "g_usado", "wacc_ajustado",
         "dcf_aplica", "cierre_estados", "upside", "p_subvaluada", "pasa", "motivo"])
     flotantes = MONETARIAS + ["wacc_auto", "wacc_usado", "g_usado", "upside", "p_subvaluada"]
     out["cierre_estados"] = pd.to_datetime(out["cierre_estados"])
+    out["n_modelos"] = out["n_modelos"].fillna(0).astype(int)
     out[flotantes] = out[flotantes].astype(float)
     log.info("valuación: %d/%d pasan el filtro", out.pasa.sum(), len(out))
     return schemas.VALUACION.validate(out)
