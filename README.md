@@ -40,8 +40,18 @@
    y a la cartera; el resto queda en `run.json` con motivo.
 4. **Etapa 4a (pronóstico 20 ruedas, BiLSTM):** sobre el top 10, con el subyacente en USD.
    `IC` = promedio del walk-forward de 5 folds; `conf = min(1, IC / 0,30)` y `conf = 0` si
-   `IC < 0,10`. Reusa los pesos `.pt` (en `cache/modelos/forecast_daily/`) si tienen menos de
-   4 semanas. Componente del score: `comp_pron = clip(P50_20d / 0,10, −1, 1) × conf`.
+   `IC < 0,10`. Componente del score: `comp_pron = clip(P50_20d / 0,10, −1, 1) × conf`.
+   - **Moneda:** el modelo corre sobre el subyacente **en USD**, porque es el retorno que gana
+     quien tiene el CEDEAR. Para subyacentes que cotizan en otra moneda (hoy MBG en EUR, BBAS3 y
+     SUZB3 en BRL) se multiplican Open/High/Low/Close por el tipo de cambio diario
+     (`<MON>USD=X`, rellenado con el último dato); **el volumen queda en su unidad original**
+     (cantidad de acciones). El ETF sectorial y SPY de contexto son de EE.UU.
+   - **Reentrenamiento escalonado:** cada ensemble (`cache/modelos/forecast_daily/`) vence a las
+     4 semanas de **su** entrenamiento. Cada corrida reentrena como máximo
+     `max_reentrenos_por_corrida` (3, unos 40 min cada uno en paralelo): primero los tickers sin
+     modelo, después los vencidos más viejos. Los vencidos que no entran usan el modelo anterior
+     y quedan marcados (`fuente: vencido (modelo anterior)`, `vencido = True` en
+     `forecast_20d.parquet`). Así ninguna corrida pasa de ~1,5 h.
    **Etapa 4b (timing ~1 semana, LSTM horario):** sólo subyacentes que cotizan en EE.UU. (el
    modelo asume la sesión US de 7 barras); el resto queda en `timing.parquet` con motivo. Reusa
    `best_config.json` si tiene menos de 4 semanas (sólo reentrena la ventana ganadora); si no,

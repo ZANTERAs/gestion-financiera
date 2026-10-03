@@ -45,6 +45,7 @@ class FakeFD:
 
     def train_and_forecast(self, df, und, sector, etf, d):
         self.llamadas.append(("entrenar", und, etf))
+        self.cierres[und] = float(df["Close"].iloc[-1])
         if self.falla:
             raise RuntimeError("sin convergencia")
         return {**self.meta(), "_plot": ()}
@@ -59,20 +60,59 @@ def cache_4a(cfg, cache_sintetico):  # noqa: F811
     return c
 
 
+def _metadata(cfg, und: str, dias: int, scaler: bool = True) -> None:
+    d = cfg.ruta("cache") / "modelos" / "forecast_daily" / und
+    d.mkdir(parents=True, exist_ok=True)
+    m = {"trained_at": (datetime.now() - timedelta(days=dias)).isoformat(timespec="seconds")}
+    if scaler:
+        m["scaler"] = {"data_min": [0], "data_max": [1]}
+    (d / f"{und}_model_metadata.json").write_text(json.dumps(m), encoding="utf-8")
+
+
+def test_planificar_escalona_reentrenos():
+    edades = {"NUEVO1": None, "NUEVO2": None, "V40": 40, "V35": 35, "V50": 50, "OK": 10}
+    plan = forecast_daily.planificar(edades, max_edad=28, max_reentrenos=3)
+    # primero los que no tienen modelo, después el vencido más viejo; el resto usa el anterior
+    assert plan == {"NUEVO1": "entrenar", "NUEVO2": "entrenar", "V50": "entrenar",
+                    "V40": "vencido", "V35": "vencido", "OK": "reusar"}
+    plan = forecast_daily.planificar({"A": None, "B": None, "C": 28}, max_edad=28, max_reentrenos=1)
+    assert plan == {"A": "entrenar", "B": "sin_modelo", "C": "vencido"}       # 28 días ya venció
+
+
 def test_4a_entrena_si_no_hay_modelo_y_reusa_si_hay(cfg, cache_4a, monkeypatch):
     fake = FakeFD()
     monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: fake)
     df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
-    assert [l[0] for l in fake.llamadas] == ["reusar", "entrenar"] and fake.llamadas[1][2] == "XLK"
-    assert df.at["AAPL", "fuente"] == "entrenado"
+    assert [l[0] for l in fake.llamadas] == ["entrenar"] and fake.llamadas[0][2] == "XLK"
+    assert df.at["AAPL", "fuente"] == "entrenado" and not df.at["AAPL", "vencido"]
     assert df.at["AAPL", "p50"] == pytest.approx(0.04) and df.at["AAPL", "conf"] == pytest.approx(0.2 / 0.3)
     assert df.at["AAPL", "q_lo"] == 0.1 and df.at["AAPL", "coverage"] == 0.78
 
+    _metadata(cfg, "AAPL", dias=3)                                         # modelo de hace 3 días
     fake = FakeFD(guardado=FakeFD.meta(ic=0.05))
     monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: fake)
     df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
-    assert [l[0] for l in fake.llamadas] == ["reusar"] and fake.llamadas[0][2] == 28   # 4 semanas
-    assert df.at["AAPL", "fuente"] == "reusado" and df.at["AAPL", "conf"] == 0.0       # IC < 0,10
+    assert [l[0] for l in fake.llamadas] == ["reusar"]
+    assert df.at["AAPL", "fuente"] == "reusado" and df.at["AAPL", "conf"] == 0.0     # IC < 0,10
+
+
+def test_4a_vencido_sin_cupo_usa_el_anterior_y_queda_marcado(cfg, cache_4a, monkeypatch):
+    _metadata(cfg, "AAPL", dias=40)
+    _metadata(cfg, "ROTO", dias=30)
+    cfg["pronostico"]["max_reentrenos_por_corrida"] = 1
+    fake = FakeFD(guardado=FakeFD.meta())
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: fake)
+    df = forecast_daily.run(["AAPL", "ROTO"], cfg, pd.Series({"AAPL": "Technology", "ROTO": "Technology"})).set_index("ticker")
+    assert df.at["AAPL", "fuente"] == "entrenado"                                    # el más viejo usa el cupo
+    assert df.at["ROTO", "fuente"] == "vencido (modelo anterior)" and df.at["ROTO", "vencido"]
+    assert ("reusar", "ROTO", forecast_daily.SIN_VENCIMIENTO) in fake.llamadas
+
+
+def test_4a_sin_modelo_y_sin_cupo_queda_sin_pronostico(cfg, cache_4a, monkeypatch):
+    cfg["pronostico"]["max_reentrenos_por_corrida"] = 0
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: FakeFD())
+    df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
+    assert df.at["AAPL", "conf"] == 0 and "sin cupo" in df.at["AAPL", "motivo"] and pd.isna(df.at["AAPL", "p50"])
 
 
 def test_4a_pronostica_en_usd(cfg, cache_4a, monkeypatch):

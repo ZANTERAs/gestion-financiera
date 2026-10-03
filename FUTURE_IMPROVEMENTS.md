@@ -1,6 +1,14 @@
 # Mejoras futuras
 
-## Walk-forward de punta a punta
+## Predicción conformal para las bandas de 4a
+
+Las bandas P10–P90 (o P05–P95) del pronóstico a 20 ruedas salen de la pérdida pinball y en el
+walk-forward cubren bastante menos que lo nominal (ej. 56–60% contra 80% en ACN, ADBE, GLOB y
+SUZB3). Hoy el reporte muestra siempre la cobertura histórica al lado de la banda. La mejora es
+calibrarlas con predicción conformal (conformalized quantile regression): usar los residuos de
+los folds del walk-forward para ensanchar la banda hasta la cobertura objetivo, por ticker.
+
+## Walk-forward de punta a punta del pipeline
 
 El backtest de la etapa 6 aplica la cartera de hoy hacia atrás: mide riesgo de las posiciones
 actuales, no desempeño de la estrategia (y en un filtro de valor el sesgo de selección va en
@@ -14,3 +22,17 @@ usando sólo la información disponible en cada fecha:
   compuesto con el mismo rebalanceo.
 - Requisitos: snapshots históricos de `info` (Yahoo sólo da el actual: analistas, beta,
   dividendos y sector cambian) y de las primas país; costo de cómputo de 4a/4b por fecha.
+
+## Múltiplos sectoriales por peers
+
+EV/EBITDA usa un múltiplo fijo por sector (constantes del repo de valuación, ej. Energía 7x
+cuando las petroleras grandes cotizan a 4–5x). Mejor: la mediana del múltiplo de los peers de
+la misma industria (el repo ya sabe buscarlos con `--peers`), calculada en la etapa 1 y
+guardada en caché.
+
+## Prima país separada en ke y kd
+
+Hoy la prima se suma al WACC ya mezclado; al despejar `Ke` para el DDM toda la prima cae en
+`Ke` amplificada por `1/0,70`. Lo correcto es sumarla a `Ke` y a `Kd` por separado (el WACC
+subiría `prima × (0,70 + 0,30 × (1 − 0,21))`), lo que requiere que el repo de valuación acepte
+`ke` y `kd` en vez de un WACC único.
