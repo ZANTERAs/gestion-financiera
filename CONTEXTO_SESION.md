@@ -237,6 +237,13 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
   restringir por industry). BBAS3: todo en BRL (sin mezcla de monedas); DCF absurdo por flujo operativo bancario;
   DDM bajo porque Yahoo dividendRate 0,14 vs trailing 0,645 BRL. KGC entra al top 10 (4a 24 min, 4b 5,5 min).
   Reporte v2: resumen ejecutivo, cartera por peso, grupos corr > 0,7, P(sub) >99%, exclusiones resumidas + anexo.
+- 2026-10-07 (pendiente del usuario): (1) regla de financieras por industria de Yahoo — propuesta: Banks - Diversified,
+  Banks - Regional, Capital Markets, Insurance - *; NO Credit Services (V, MA, PYPL, AXP?) ni COIN; BX (Asset Mgmt)
+  fuera; esperar confirmación de AXP/BX. (2) PR #2 valuación `fix/ddm-dividendo-trailing` (trailing 12m; ADR con
+  moneda de estados distinta → sin DDM): NO mergear hasta revisión; avisado que el trailing de Yahoo tiene errores
+  (BP/SHEL/BHP por acción ordinaria, HD/NVDA medio año, HON/CAAP extraordinarios). Después: corrida semanal (el
+  usuario carga el EMBI antes), sección de cambios vs corrida anterior, .bat/.ps1 para el Programador de tareas,
+  CONTEXTO → CLAUDE.md; más adelante PRs pipeline-api → main (5 repos), revisión para hacerlo público, walk-forward.
   Trampa del entorno: en heredocs de Bash `\` llega como `\` a Python → usar Write/Edit para regex con backrefs. Después: submodule, etapa 3, tabla con detalle por modelo,
   n_modelos y g_usado, y esperar OK para el paso 4.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
