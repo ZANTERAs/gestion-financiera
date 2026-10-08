@@ -8,49 +8,45 @@
 
 ---
 
-## 0. Próxima sesión: dónde quedamos (2026-10-07)
+## 0. Próxima sesión: dónde quedamos (2026-10-07, segunda sesión)
 
-Decisiones del usuario del 2026-10-07, en orden. **Nada de esto está aplicado salvo lo marcado.**
-
-1. **Regla de financieras por industria de Yahoo** (hoy es por sector "Financial Services" en
-   `adapters/valuation.py`: `SECTOR_FINANCIERO`, `NOTA_FINANCIERAS`). El usuario pidió ver la lista antes de aplicar;
-   **se le mostró y falta que confirme AXP y BX**:
-
-   | Industria | Tickers | Aplica |
-   |---|---|---|
-   | Banks - Diversified | JPM, BA.C, C, WFC | sí |
-   | Banks - Regional | ITUB3, BBAS3 (GGAL local, no se valúa) | sí |
-   | Capital Markets | GS, SCHW | sí |
-   | Insurance - * (Diversified, Life, P&C, Reinsurance) | ninguno hoy | sí (propuesta) |
-   | Credit Services | V, MA, PYPL, **AXP** | no (AXP: pregunta abierta, presta con balance propio) |
-   | Financial Data & Stock Exchanges | COIN | no |
-   | Asset Management | **BX** | no (propuesta) |
-
-   Implementación: guardar `info["industry"]` en `fundamentals.parquet` (etapa 1, junto a sector), pasarlo a
-   `valuar_uno` en lugar del sector. Tests pedidos: V y MA conservan DCF; BBAS3 y JPM no.
-2. **DDM con dividendo trailing 12m** — hecho en rama `fix/ddm-dividendo-trailing` de cedear-fundamental-analysis
-   (desde origin/main), **PR #2 https://github.com/ZANTERAs/cedear-fundamental-analysis/pull/2, NO mergear hasta que
-   el usuario lo revise**. `trailing_dividend(info)`: usa `trailingAnnualDividendRate`; si `currency ≠ financialCurrency`
-   → None (ADRs con estados en otra moneda; el pipeline ya los excluía). 5 tests pasan. vendor/valuation sigue en
-   `pipeline-api` b986b96 (la prueba local de merge se borró).
-   Efecto: DDM cambia en 87 tickers, upside en 47; ITUB3 pasa (−51% → +14%), BBAS3 pasa (−11% → +12%), VALE3 sale
-   (+18% → +3%). **El usuario tiene que elegir** cómo tratar errores del trailing de Yahoo: BP/SHEL/BHP por acción
-   ordinaria (BP DDM 46,9 → 7,8), HD/NVDA medio año, HON/CAAP extraordinarios. Opciones: (a) aceptar; (b) trailing
-   salvo que el forward difiera más de X veces; (c) ajustar ADRs por acciones por ADR.
-   Al aprobar: merge a main → merge main a `pipeline-api` → push → actualizar puntero del submodule → etapa 3.
-   Script de antes/después: scratchpad de la sesión `equiv_ddm.py` (valuar_uno sobre todos los CEDEARs → CSV).
-3. **Primera corrida semanal completa** (`python pipeline.py`, sin --fast) después de 1 y 2. **El usuario carga el EMBI
-   del día en `config.yaml` (prima_pais.AR valor/fecha) antes de correr.** Pasarle el resumen ejecutivo del reporte y
-   el tiempo de corrida. Ojo: el límite de 2 h del tool de fondo; 4a escalona reentrenos (máx. 3).
+1. **Financieras por industria — HECHO** (main 00aa002, pusheado). `INDUSTRIAS_FINANCIERAS` en
+   `adapters/valuation.py` = prefijos `Banks - `, `Insurance - `, `Capital Markets`. Afecta hoy a JPM, BA.C, C, WFC
+   (Banks - Diversified), ITUB3, BBAS3 (Banks - Regional; GGAL local no se valúa), GS, SCHW (Capital Markets);
+   ningún asegurador en el universo. Fuera: Credit Services (V, MA, PYPL, **AXP**), COIN, Asset Management (**BX**),
+   Insurance Brokers. `fundamentals.parquet` tiene `industria`; `sectores(run_dir, "industria")` la lee en etapa 3.
+   Tests parametrizados V/MA conservan DCF, BBAS3/JPM no (+ GS, seguros, COIN, BX).
+2. **DDM trailing — PR #2 actualizado, NO mergear hasta que el usuario lo revise.**
+   https://github.com/ZANTERAs/cedear-fundamental-analysis/pull/2 (rama `fix/ddm-dividendo-trailing`, 3 commits).
+   `trailing_dividend(dividends, as_of)` suma `Ticker.dividends` en (as_of − 365 d, as_of]: por ADR y en la moneda
+   del precio por construcción (reemplaza `trailingAnnualDividendRate`, que venía por acción ordinaria en BP/SHEL/BHP,
+   en moneda de estados en 9 ADRs, medio año en HD/NVDA). Verificación: mediana (pagado/precio)/yield forward = 0,99
+   en 106 pagadores. Limitación: faltan pagos en el historial de Yahoo de ACN, TTE, KGC, PAAS, AZN y MU queda en el
+   borde de la ventana → DDM bajo; anclar en la última fecha ex rompe MBG (lo duplica), por eso no se ancla.
+   Efecto vs main: DDM cambia en 82, upside en 40; entran VALE3 (−10,5% → +14,9%) y BBAS3 (−12,3% → +11,4%).
+   - Etapa 1 ya cachea dividendos (`cache/dividendos/<T>.parquet`, `actions=True` en el mismo `yf.download`;
+     `data.cargar_dividendos`) — en main.
+   - **Integración lista en ramas LOCALES (no pusheadas):** `vendor/valuation` rama `pipeline-api-ddm` (eb25302 =
+     pipeline-api + PR #2; `valuate(..., dividends, as_of)`; corrige `analyze()` que pasaba args corridos a
+     `valuate()` sin `financials`). Monorepo rama `ddm-trailing` (adapter pasa `cargar_dividendos` y `as_of`;
+     submodule → eb25302; 93 tests).
+   - **Al aprobar el PR:** merge PR #2 a main (GitHub) → en vendor/valuation: `git checkout pipeline-api && git merge
+     pipeline-api-ddm` (o rehacer el merge de main) → push pipeline-api → en el monorepo `git merge ddm-trailing`,
+     verificar que el puntero del submodule apunte a un commit pusheado → pytest → push.
+   - Script antes/después: scratchpad de la sesión `equiv_ddm.py` + `comparar.py` + `pr_body.py`.
+3. **Primera corrida semanal completa** (`python pipeline.py`, sin --fast) después de aprobar el PR. **El usuario
+   carga el EMBI del día en `config.yaml` (prima_pais.AR valor/fecha) antes de correr.** Pasarle el resumen ejecutivo
+   y el tiempo de corrida. Ojo: límite de 2 h del tool de fondo; 4a escalona reentrenos (máx. 3). Ya existe
+   `runs/2026-10-07-fast/` (sólo etapa 1, para poblar la caché de dividendos).
 4. **Después de esa corrida:** sección "Cambios respecto de la corrida anterior" en el reporte (entradas, salidas,
-   cambios de peso; comparar weights.csv con la corrida completa previa en runs/); script `.bat`/`.ps1` para el
-   Programador de tareas de Windows que corra la corrida semanal completa y deje el log en `runs/<fecha>/`, más
-   instrucciones para registrarlo (lo registra el usuario); renombrar este archivo a `CLAUDE.md` del monorepo.
+   cambios de peso vs weights.csv de la corrida completa previa en runs/); `.bat`/`.ps1` para el Programador de
+   tareas que corra la semanal completa con log en `runs/<fecha>/` + instrucciones (lo registra el usuario);
+   renombrar este archivo a `CLAUDE.md` del monorepo.
 5. **Más adelante, en este orden:** PRs `pipeline-api` → main en los 5 repos; revisión del monorepo para hacerlo
    público (rutas personales, datos privados en config); walk-forward de punta a punta.
 
 Última corrida completa: `runs/2026-10-03/` (cartera ADBE/GLOB/MBG 10%, BP 8,5%, ACN 7,5%, SUZB3, SHEL, TTE, CAAP,
-KGC; Panel Líder 20%; liquidez 3,35%; vol 18,0%, dd −22,9%, dentro del perfil moderado). Tests: 83 passed.
+KGC; Panel Líder 20%; liquidez 3,35%; vol 18,0%, dd −22,9%, dentro del perfil moderado). Tests: 92 passed en main, 93 en `ddm-trailing`.
 
 ---
 
@@ -65,7 +61,7 @@ KGC; Panel Líder 20%; liquidez 3,35%; vol 18,0%, dd −22,9%, dentro del perfil
 | 5. Etapas 4a y 4b con caché de modelos | ✅ (corrida real 2026-10-03) |
 | 6. Reporte, CLI completa, README | ✅ report.pdf + README completo |
 
-Tests: `python -m pytest -q` → **83 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **92 passed** (main) (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
