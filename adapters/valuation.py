@@ -92,8 +92,11 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
     financiera = isinstance(industria, str) and industria.startswith(INDUSTRIAS_FINANCIERAS)
     # Tope de crecimiento: con g ≥ WACC los flujos descontados crecen año a año.
     g_usado = min(v_cfg["crecimiento"], wacc_usado - v_cfg["crecimiento_margen"])
+    as_of = data.cargar_diario(und, cache).index.max().normalize()
+    # DDM con el dividendo pagado en los 12 meses previos a as_of (por ADR, moneda del precio).
     v = fa.valuate(info, None if dcf_fuera or financiera else cashflow, financials, growth_rate=g_usado,
-                   wacc=wacc_usado, years=v_cfg["anios"], include_mc=True, n_sims=v_cfg["simulaciones"])
+                   wacc=wacc_usado, years=v_cfg["anios"], include_mc=True, n_sims=v_cfg["simulaciones"],
+                   dividends=data.cargar_dividendos(und, cache), as_of=as_of.date())
     precio, mc = v["current_price"], v["mc"]
     ev = None if financiera else v["ev_val"]
     # Mismo criterio que el composite del repo: un modelo vale si dio un número positivo.
@@ -101,7 +104,6 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
     validos = [m for m in (v["dcf_val"], v["graham"], v["ddm_val"], ev) if m is not None and m > 0]
     n_modelos = len(validos)
     media, comp = (float(np.mean(validos)), float(np.median(validos))) if validos else (None, None)
-    as_of = data.cargar_diario(und, cache).index.max().normalize()
     cierre_estados = pd.to_datetime(cashflow.columns).max() if cashflow is not None and not cashflow.empty else None
     meses_estados = (as_of - cierre_estados).days / 30.44 if cierre_estados is not None else None
 

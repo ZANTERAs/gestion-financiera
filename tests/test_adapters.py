@@ -45,6 +45,7 @@ def cache_sintetico(cfg):
         data._guardar(cf, c / "estados" / f"{und}_cashflow.parquet")
         data._guardar(fin, c / "estados" / f"{und}_financials.parquet")
         data._guardar(ohlcv_sintetico(base=base, seed=seed), c / "diario" / f"{und}.parquet")
+        data._guardar(pd.DataFrame({"Dividends": pd.Series(dtype=float)}), c / "dividendos" / f"{und}.parquet")
     fx_eur = ohlcv_sintetico(seed=9) * 0 + 1.1
     data._guardar(fx_eur.assign(Volume=0.0), c / "diario" / "EURUSD=X.parquet")
     return c
@@ -150,6 +151,20 @@ def test_etapas_2_y_3_registran_excluidos_por_etapa(cfg, cache_sintetico):
 def _con_info(cfg, und: str, **extra) -> None:
     c = cfg.ruta("cache")
     data._guardar({**data.cargar_info(und, c), **extra}, c / "info" / f"{und}.json")
+
+
+def _con_dividendos(cfg, und: str, monto: float) -> None:
+    """Un pago de `monto` un mes antes del último precio (dentro de los 12 meses del DDM)."""
+    c = cfg.ruta("cache")
+    fecha = data.cargar_diario(und, c).index.max() - pd.Timedelta(days=30)
+    data._guardar(pd.DataFrame({"Dividends": [monto]}, index=pd.DatetimeIndex([fecha])), c / "dividendos" / f"{und}.parquet")
+
+
+def test_ddm_usa_los_dividendos_pagados_de_la_cache(cfg, cache_sintetico):
+    _con_info(cfg, "AAPL", dividendRate=4.0)                 # forward de Yahoo: ya no se usa
+    assert valuation.valuar_uno("AAPL", cfg)["ddm"] is None
+    _con_dividendos(cfg, "AAPL", 4.0)
+    assert valuation.valuar_uno("AAPL", cfg)["ddm"] > 0
 
 
 def test_beta_negativa_usa_el_piso(cfg, cache_sintetico):
@@ -267,7 +282,7 @@ def test_regla_financieras_por_industria(cfg, cache_sintetico, ticker, industria
 
 
 def test_financieras_sin_dcf_ni_ev_ebitda(cfg, cache_sintetico):
-    _con_info(cfg, "AAPL", dividendRate=4.0)
+    _con_dividendos(cfg, "AAPL", 4.0)
     normal = valuation.valuar_uno("AAPL", cfg, industria="Consumer Electronics")
     assert normal["dcf_aplica"] and normal["ev_ebitda"] is not None and normal["n_modelos"] == 4
     fin = valuation.valuar_uno("AAPL", cfg, industria="Banks - Regional")
