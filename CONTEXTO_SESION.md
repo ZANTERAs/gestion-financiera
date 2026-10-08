@@ -1,11 +1,56 @@
 # Contexto para retomar — gestion-financiera
 
 > **Para la próxima sesión:** leé este archivo completo antes de hacer nada. Al final está el
-> prompt original (rol, objetivo, contratos, reglas, criterios de aceptación). Los pasos 1-3 del
-> "Orden de trabajo" están cerrados; **el siguiente es el paso 4 (etapas 5 y 6, puente con R)**,
-> que todavía no se arrancó porque el usuario pidió explícitamente no correrlo.
+> prompt original (rol, objetivo, contratos, reglas, criterios de aceptación). Los pasos 1-6 del
+> "Orden de trabajo" están cerrados y los criterios de aceptación se cumplen. **Lo siguiente está en §0.**
 
-Última actualización: 2026-10-03.
+Última actualización: 2026-10-07.
+
+---
+
+## 0. Próxima sesión: dónde quedamos (2026-10-07)
+
+Decisiones del usuario del 2026-10-07, en orden. **Nada de esto está aplicado salvo lo marcado.**
+
+1. **Regla de financieras por industria de Yahoo** (hoy es por sector "Financial Services" en
+   `adapters/valuation.py`: `SECTOR_FINANCIERO`, `NOTA_FINANCIERAS`). El usuario pidió ver la lista antes de aplicar;
+   **se le mostró y falta que confirme AXP y BX**:
+
+   | Industria | Tickers | Aplica |
+   |---|---|---|
+   | Banks - Diversified | JPM, BA.C, C, WFC | sí |
+   | Banks - Regional | ITUB3, BBAS3 (GGAL local, no se valúa) | sí |
+   | Capital Markets | GS, SCHW | sí |
+   | Insurance - * (Diversified, Life, P&C, Reinsurance) | ninguno hoy | sí (propuesta) |
+   | Credit Services | V, MA, PYPL, **AXP** | no (AXP: pregunta abierta, presta con balance propio) |
+   | Financial Data & Stock Exchanges | COIN | no |
+   | Asset Management | **BX** | no (propuesta) |
+
+   Implementación: guardar `info["industry"]` en `fundamentals.parquet` (etapa 1, junto a sector), pasarlo a
+   `valuar_uno` en lugar del sector. Tests pedidos: V y MA conservan DCF; BBAS3 y JPM no.
+2. **DDM con dividendo trailing 12m** — hecho en rama `fix/ddm-dividendo-trailing` de cedear-fundamental-analysis
+   (desde origin/main), **PR #2 https://github.com/ZANTERAs/cedear-fundamental-analysis/pull/2, NO mergear hasta que
+   el usuario lo revise**. `trailing_dividend(info)`: usa `trailingAnnualDividendRate`; si `currency ≠ financialCurrency`
+   → None (ADRs con estados en otra moneda; el pipeline ya los excluía). 5 tests pasan. vendor/valuation sigue en
+   `pipeline-api` b986b96 (la prueba local de merge se borró).
+   Efecto: DDM cambia en 87 tickers, upside en 47; ITUB3 pasa (−51% → +14%), BBAS3 pasa (−11% → +12%), VALE3 sale
+   (+18% → +3%). **El usuario tiene que elegir** cómo tratar errores del trailing de Yahoo: BP/SHEL/BHP por acción
+   ordinaria (BP DDM 46,9 → 7,8), HD/NVDA medio año, HON/CAAP extraordinarios. Opciones: (a) aceptar; (b) trailing
+   salvo que el forward difiera más de X veces; (c) ajustar ADRs por acciones por ADR.
+   Al aprobar: merge a main → merge main a `pipeline-api` → push → actualizar puntero del submodule → etapa 3.
+   Script de antes/después: scratchpad de la sesión `equiv_ddm.py` (valuar_uno sobre todos los CEDEARs → CSV).
+3. **Primera corrida semanal completa** (`python pipeline.py`, sin --fast) después de 1 y 2. **El usuario carga el EMBI
+   del día en `config.yaml` (prima_pais.AR valor/fecha) antes de correr.** Pasarle el resumen ejecutivo del reporte y
+   el tiempo de corrida. Ojo: el límite de 2 h del tool de fondo; 4a escalona reentrenos (máx. 3).
+4. **Después de esa corrida:** sección "Cambios respecto de la corrida anterior" en el reporte (entradas, salidas,
+   cambios de peso; comparar weights.csv con la corrida completa previa en runs/); script `.bat`/`.ps1` para el
+   Programador de tareas de Windows que corra la corrida semanal completa y deje el log en `runs/<fecha>/`, más
+   instrucciones para registrarlo (lo registra el usuario); renombrar este archivo a `CLAUDE.md` del monorepo.
+5. **Más adelante, en este orden:** PRs `pipeline-api` → main en los 5 repos; revisión del monorepo para hacerlo
+   público (rutas personales, datos privados en config); walk-forward de punta a punta.
+
+Última corrida completa: `runs/2026-10-03/` (cartera ADBE/GLOB/MBG 10%, BP 8,5%, ACN 7,5%, SUZB3, SHEL, TTE, CAAP,
+KGC; Panel Líder 20%; liquidez 3,35%; vol 18,0%, dd −22,9%, dentro del perfil moderado). Tests: 83 passed.
 
 ---
 
@@ -16,9 +61,9 @@
 | 1. Leer repos + plan | ✅ plan aprobado (ver §4 y §5) |
 | 2. core/ + etapa 1 + tests | ✅ |
 | 3. Adaptadores etapas 2 y 3 | ✅ (incluye piso de WACC, §3.4) |
-| 4. Etapas 5 y 6 (cartera + riesgo en R) | ✅ (falta OK del usuario sobre resultados) |
-| 5. Etapas 4a y 4b con caché de modelos | ✅ (corrida real 2026-10-03; falta OK del usuario) |
-| 6. Reporte, CLI completa, README | ✅ report.pdf + README completo (falta OK del usuario) |
+| 4. Etapas 5 y 6 (cartera + riesgo en R) | ✅ |
+| 5. Etapas 4a y 4b con caché de modelos | ✅ (corrida real 2026-10-03) |
+| 6. Reporte, CLI completa, README | ✅ report.pdf + README completo |
 
 Tests: `python -m pytest -q` → **83 passed** (sin red: el socket está bloqueado en `tests/conftest.py`).
 
@@ -244,8 +289,8 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
   (BP/SHEL/BHP por acción ordinaria, HD/NVDA medio año, HON/CAAP extraordinarios). Después: corrida semanal (el
   usuario carga el EMBI antes), sección de cambios vs corrida anterior, .bat/.ps1 para el Programador de tareas,
   CONTEXTO → CLAUDE.md; más adelante PRs pipeline-api → main (5 repos), revisión para hacerlo público, walk-forward.
-  Trampa del entorno: en heredocs de Bash `\` llega como `\` a Python → usar Write/Edit para regex con backrefs. Después: submodule, etapa 3, tabla con detalle por modelo,
-  n_modelos y g_usado, y esperar OK para el paso 4.
+  (Detalle completo en §0.)
+- Trampa del entorno: en heredocs de Bash `\\` llega como `\` a Python → usar Write/Edit para código con backslashes.
 - Reporte (paso 6): listar tickers con `prima_pendiente` y peso > 0.
 - Al cerrar cada paso: correr `pytest` y mostrar el resultado; commitear y pushear submodules + monorepo (con `Co-Authored-By`).
 
