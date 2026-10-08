@@ -109,6 +109,20 @@ def test_descarga_diaria_cachea_y_respeta_ttl(tmp_path, fake_yf):
     assert len(fake_yf.llamadas) == n  # fresco en caché: no vuelve a descargar
 
 
+def test_descarga_diaria_guarda_dividendos_pagados(tmp_path, fake_yf):
+    p = fake_yf.precios["AAPL"].assign(Dividends=0.0)
+    p.iloc[[10, 70], -1] = [0.25, 0.26]
+    fake_yf.precios["AAPL"] = p
+    data.descargar_diario(["AAPL"], tmp_path, anios=1, ttl_horas=12)
+    div = data.cargar_dividendos("AAPL", tmp_path)
+    assert div.tolist() == [0.25, 0.26] and list(div.index) == list(p.index[[10, 70]])
+    assert "Dividends" not in data.cargar_diario("AAPL", tmp_path)
+    (tmp_path / "dividendos" / "AAPL.parquet").unlink()      # precios frescos sin dividendos → vuelve a bajar
+    n = len(fake_yf.llamadas)
+    data.descargar_diario(["AAPL"], tmp_path, anios=1, ttl_horas=12)
+    assert len(fake_yf.llamadas) == n + 1
+
+
 def test_cache_vencida_se_vuelve_a_descargar(tmp_path, fake_yf):
     data.descargar_diario(["AAPL"], tmp_path, anios=1, ttl_horas=12)
     ruta = tmp_path / "diario" / "AAPL.parquet"

@@ -255,11 +255,22 @@ def test_upside_usa_la_mediana_y_no_la_arrastra_un_atipico(cfg, cache_sintetico,
 
 # ── financieras ───────────────────────────────────────────────────────────────
 
+@pytest.mark.parametrize("ticker, industria, conserva_dcf", [
+    ("V", "Credit Services", True), ("MA", "Credit Services", True),
+    ("BBAS3", "Banks - Regional", False), ("JPM", "Banks - Diversified", False),
+    ("GS", "Capital Markets", False), ("seguros", "Insurance - Life", False),
+    ("COIN", "Financial Data & Stock Exchanges", True), ("BX", "Asset Management", True),
+])
+def test_regla_financieras_por_industria(cfg, cache_sintetico, ticker, industria, conserva_dcf):
+    fila = valuation.valuar_uno("AAPL", cfg, industria=industria)   # datos sintéticos; sólo cambia la industria
+    assert fila["dcf_aplica"] is conserva_dcf and (fila["ev_ebitda"] is not None) is conserva_dcf
+
+
 def test_financieras_sin_dcf_ni_ev_ebitda(cfg, cache_sintetico):
     _con_info(cfg, "AAPL", dividendRate=4.0)
-    normal = valuation.valuar_uno("AAPL", cfg, sector="Technology")
+    normal = valuation.valuar_uno("AAPL", cfg, industria="Consumer Electronics")
     assert normal["dcf_aplica"] and normal["ev_ebitda"] is not None and normal["n_modelos"] == 4
-    fin = valuation.valuar_uno("AAPL", cfg, sector="Financial Services")
+    fin = valuation.valuar_uno("AAPL", cfg, industria="Banks - Regional")
     assert not fin["dcf_aplica"] and fin["dcf"] is None and fin["ev_ebitda"] is None
     assert fin["nota_modelos"] == "DCF y EV/EBITDA: no aplica a financieras"
     assert fin["n_modelos"] == 2 and fin["p_imputada"]                     # Graham y DDM; sin Monte Carlo
@@ -267,5 +278,5 @@ def test_financieras_sin_dcf_ni_ev_ebitda(cfg, cache_sintetico):
 
 
 def test_financiera_con_un_solo_modelo_no_pasa(cfg, cache_sintetico):
-    fin = valuation.valuar_uno("AAPL", cfg, sector="Financial Services")    # sin dividendo: sólo Graham
+    fin = valuation.valuar_uno("AAPL", cfg, industria="Banks - Regional")    # sin dividendo: sólo Graham
     assert fin["n_modelos"] == 1 and not fin["pasa"] and fin["motivo"] == "composite con un solo modelo"

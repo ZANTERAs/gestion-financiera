@@ -111,7 +111,7 @@ def _precios_usd(tickers: list[str], n: int = 400) -> pd.DataFrame:
 
 def _fundamentals(run_dir) -> None:
     pd.DataFrame({"ticker": SECTORES.index, "underlying": SECTORES.index, "sector": SECTORES.values,
-                  "sector_yahoo": SECTORES.values}).to_parquet(run_dir / "fundamentals.parquet")
+                  "sector_yahoo": SECTORES.values, "industria": None}).to_parquet(run_dir / "fundamentals.parquet")
 
 
 def _spy(n: int = 400) -> pd.Series:
@@ -247,10 +247,12 @@ def test_sector_override_reemplaza_al_de_yahoo(cfg):
                        columns=cfg.universo.columns)
     cfg2 = dataclasses.replace(cfg, universo=uni)
     for und, s in [("PAMP.BA", "Industrials"), ("GGAL.BA", "Financial Services")]:
-        data._guardar({"sector": s}, cfg.ruta("cache") / "info" / f"{und}.json")
+        data._guardar({"sector": s, "industry": "Banks - Regional"} if und == "GGAL.BA" else {"sector": s},
+                      cfg.ruta("cache") / "info" / f"{und}.json")
     f = pipeline.fundamentals(cfg2, ["PAMP.BA", "GGAL.BA"]).set_index("ticker")
     assert f.at["PAMP", "sector"] == "Utilities" and f.at["PAMP", "sector_yahoo"] == "Industrials"
     assert f.at["GGAL", "sector"] == f.at["GGAL", "sector_yahoo"] == "Financial Services"
+    assert f.at["GGAL", "industria"] == "Banks - Regional" and pd.isna(f.at["PAMP", "industria"])
 
 
 def test_override_pamp_en_universe_real():

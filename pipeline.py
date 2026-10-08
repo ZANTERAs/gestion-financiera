@@ -109,26 +109,28 @@ def precios_usd(cfg: Config, cierres: pd.DataFrame, monedas: dict[str, str]) -> 
 
 
 def fundamentals(cfg: Config, unders: list[str]) -> pd.DataFrame:
-    """Sector por símbolo BYMA: `sector_override` de universe.csv si tiene valor; si no, `info["sector"]` de Yahoo."""
+    """Sector por símbolo BYMA (`sector_override` de universe.csv si tiene valor; si no, `info["sector"]`
+    de Yahoo) e industria de Yahoo (regla de financieras de la etapa 3)."""
     filas = []
     for fila in cfg.universo[cfg.universo.underlying.isin(unders)].itertuples():
         try:
-            sector = data.cargar_info(fila.underlying, cfg.ruta("cache")).get("sector")
+            info = data.cargar_info(fila.underlying, cfg.ruta("cache"))
         except FileNotFoundError:
             continue                           # sin info: la etapa 1 ya lo excluye
+        sector = info.get("sector")
         usado = fila.sector_override if isinstance(fila.sector_override, str) and fila.sector_override else sector
         if not usado:
             log.warning("%s sin sector en Yahoo; se usa 'Sin sector'", fila.cedear)
         filas.append({"ticker": fila.cedear, "underlying": fila.underlying,
-                      "sector": usado or "Sin sector", "sector_yahoo": sector})
+                      "sector": usado or "Sin sector", "sector_yahoo": sector, "industria": info.get("industry")})
     return schemas.FUNDAMENTALS.validate(
-        pd.DataFrame(filas, columns=["ticker", "underlying", "sector", "sector_yahoo"]))
+        pd.DataFrame(filas, columns=["ticker", "underlying", "sector", "sector_yahoo", "industria"]))
 
 
-def sectores(run_dir: Path) -> pd.Series:
-    """ticker → sector de Yahoo, de fundamentals.parquet (etapa 1)."""
+def sectores(run_dir: Path, columna: str = "sector") -> pd.Series:
+    """ticker → `columna` (sector usado o industria de Yahoo), de fundamentals.parquet (etapa 1)."""
     f = schemas.FUNDAMENTALS.validate(pd.read_parquet(run_dir / "fundamentals.parquet"))
-    return f.set_index("ticker")["sector"]
+    return f.set_index("ticker")[columna]
 
 
 def etapa_1(cfg: Config, run_dir: Path, fast: bool = False) -> None:
@@ -215,7 +217,7 @@ def etapa_3(cfg: Config, run_dir: Path) -> None:
     from adapters import valuation
 
     heat_df = schemas.HEAT.validate(pd.read_parquet(run_dir / "heat_scores.parquet"))
-    df = valuation.run(heat_df.ticker.tolist(), cfg, sectores(run_dir))
+    df = valuation.run(heat_df.ticker.tolist(), cfg, sectores(run_dir, "industria"))
     df.to_parquet(run_dir / "valuation.parquet")
     ap = aprobados(run_dir, cfg)
     n = cfg["screening"]["top_n_pronostico"]

@@ -58,16 +58,18 @@ def wacc_a_usar(fa, info: dict, pais: str, primas: dict[str, float], wacc_min: f
     return wacc_auto, max(wacc_auto + primas.get(pais, 0.0), wacc_min)
 
 
-SECTOR_FINANCIERO = "Financial Services"
+# Prefijos de industria de Yahoo: bancos, aseguradoras y Capital Markets (decisión 2026-10-07).
+# Credit Services (V, MA, PYPL, AXP), Asset Management (BX), COIN e Insurance Brokers no entran.
+INDUSTRIAS_FINANCIERAS = ("Banks - ", "Insurance - ", "Capital Markets")
 NOTA_FINANCIERAS = "DCF y EV/EBITDA: no aplica a financieras"
 
 
 def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
-               sector: str | None = None) -> dict:
+               industria: str | None = None) -> dict:
     """Valúa un CEDEAR sobre su subyacente y decide si pasa el filtro.
 
-    En financieras (sector "Financial Services") DCF y EV/EBITDA no aplican: el flujo
-    operativo de un banco incluye depósitos y préstamos y la "deuda" es su materia prima.
+    En financieras (industria de Yahoo en `INDUSTRIAS_FINANCIERAS`) DCF y EV/EBITDA no aplican:
+    el flujo operativo de un banco incluye depósitos y préstamos y la "deuda" es su materia prima.
     Quedan Graham y DDM, y rige igual la regla de mínimo 2 modelos.
 
     Returns:
@@ -87,7 +89,7 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
     # Se trata igual que un FCF no disponible: sin cash flow el repo no calcula DCF ni
     # Monte Carlo, y el composite promedia los modelos restantes.
     dcf_fuera = wacc_usado - fa.TERMINAL_GROWTH < v_cfg["dcf_margen_min"]
-    financiera = sector == SECTOR_FINANCIERO
+    financiera = isinstance(industria, str) and industria.startswith(INDUSTRIAS_FINANCIERAS)
     # Tope de crecimiento: con g ≥ WACC los flujos descontados crecen año a año.
     g_usado = min(v_cfg["crecimiento"], wacc_usado - v_cfg["crecimiento_margen"])
     v = fa.valuate(info, None if dcf_fuera or financiera else cashflow, financials, growth_rate=g_usado,
@@ -142,10 +144,10 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
     return fila
 
 
-def run(tickers: list[str], cfg: Config, sectores: pd.Series | None = None) -> pd.DataFrame:
+def run(tickers: list[str], cfg: Config, industrias: pd.Series | None = None) -> pd.DataFrame:
     """Valúa cada ticker; una falla individual se registra y no corta la etapa.
 
-    `sectores` (ticker → sector, de fundamentals.parquet) activa la regla de financieras.
+    `industrias` (ticker → industria de Yahoo, de fundamentals.parquet) activa la regla de financieras.
 
     Returns:
         DataFrame con ticker, underlying, as_of, valores en USD, upside,
@@ -155,7 +157,7 @@ def run(tickers: list[str], cfg: Config, sectores: pd.Series | None = None) -> p
     filas = []
     for t in tickers:
         try:
-            filas.append(valuar_uno(t, cfg, primas, None if sectores is None else sectores.get(t)))
+            filas.append(valuar_uno(t, cfg, primas, None if industrias is None else industrias.get(t)))
         except Exception as e:
             log.warning("valuación de %s falló: %s", t, e)
             filas.append({"ticker": t, "underlying": cfg.underlying(t), "pasa": False,

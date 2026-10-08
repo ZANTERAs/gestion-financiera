@@ -6,7 +6,7 @@ Es el ÚNICO módulo del monorepo que importa yfinance. Expone dos familias:
 - `cargar_*`: leen exclusivamente la caché; levantan FileNotFoundError si falta.
 
 Layout de la caché (`rutas.cache`):
-    diario/<T>.parquet   horario/<T>.parquet   info/<T>.json
+    diario/<T>.parquet   dividendos/<T>.parquet   horario/<T>.parquet   info/<T>.json
     estados/<T>_cashflow.parquet   estados/<T>_financials.parquet
     earnings/<T>.parquet
 """
@@ -105,13 +105,17 @@ def _por_ticker(
 # ── descargas (red) ───────────────────────────────────────────────────────────
 
 def _descargar_ohlcv(
-    tickers: list[str], ruta_de: Callable[[str], Path], ttl_horas: float, **kw: Any
+    tickers: list[str], ruta_de: Callable[[str], Path], ttl_horas: float,
+    ruta_div: Callable[[str], Path] | None = None, **kw: Any
 ) -> dict[str, str]:
-    pendientes = [t for t in tickers if not _fresco(ruta_de(t), ttl_horas)]
+    """Baja OHLCV en un solo `yf.download`; con `ruta_div` también guarda los dividendos pagados."""
+    pendientes = [t for t in tickers
+                  if not _fresco(ruta_de(t), ttl_horas) or (ruta_div is not None and not ruta_div(t).exists())]
     log.info("%d/%d en caché, descargando %d", len(tickers) - len(pendientes), len(tickers), len(pendientes))
     if not pendientes:
         return {}
-    raw = yf.download(pendientes, group_by="ticker", auto_adjust=True, progress=False, threads=True, **kw)
+    raw = yf.download(pendientes, group_by="ticker", auto_adjust=True, progress=False, threads=True,
+                      actions=ruta_div is not None, **kw)
     partes = _partir(raw, pendientes)
     fallos: dict[str, str] = {}
     for t in pendientes:
@@ -120,6 +124,9 @@ def _descargar_ohlcv(
             if df.empty:
                 raise ValueError("sin datos")
             _guardar(df, ruta_de(t))
+            if ruta_div is not None:
+                div = partes[t].reindex(columns=["Dividends"]).loc[df.index, "Dividends"]
+                _guardar(div[div > 0].to_frame(), ruta_div(t))
         except Exception as e:
             fallos[t] = f"{type(e).__name__}: {e}"
             log.warning("fallo %s: %s", t, fallos[t])
@@ -127,9 +134,10 @@ def _descargar_ohlcv(
 
 
 def descargar_diario(tickers: list[str], cache: Path, anios: int, ttl_horas: float) -> dict[str, str]:
-    """Baja OHLCV diario ajustado de `anios` años. Devuelve ticker → motivo de fallo."""
+    """Baja OHLCV diario ajustado de `anios` años y los dividendos pagados. Devuelve ticker → motivo de fallo."""
     inicio = (date.today() - timedelta(days=int(anios * 365.25))).isoformat()
-    return _descargar_ohlcv(tickers, lambda t: cache / "diario" / f"{t}.parquet", ttl_horas, start=inicio)
+    return _descargar_ohlcv(tickers, lambda t: cache / "diario" / f"{t}.parquet", ttl_horas,
+                            ruta_div=lambda t: cache / "dividendos" / f"{t}.parquet", start=inicio)
 
 
 def descargar_horario(tickers: list[str], cache: Path, ttl_horas: float) -> dict[str, str]:
@@ -180,6 +188,12 @@ def descargar_earnings(tickers: list[str], cache: Path, ttl_horas: float, hilos:
 def cargar_diario(ticker: str, cache: Path) -> pd.DataFrame:
     """OHLCV diario desde caché."""
     return _leer(cache / "diario" / f"{ticker}.parquet")
+
+
+def cargar_dividendos(ticker: str, cache: Path) -> pd.Series:
+    """Dividendos pagados (fecha ex → monto) desde caché. Vienen con la serie de precios de Yahoo:
+    por acción cotizada (por ADR en los ADRs) y en la moneda del precio. Vacía si no pagó."""
+    return _leer(cache / "dividendos" / f"{ticker}.parquet")["Dividends"]
 
 
 def cargar_horario(ticker: str, cache: Path) -> pd.DataFrame:

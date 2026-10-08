@@ -70,6 +70,7 @@ FUNDAMENTALS = DataFrameSchema(
         "underlying": Column(str),
         "sector": Column(str),                 # sector usado: override de universe.csv o, si no, el de Yahoo
         "sector_yahoo": Column(str, nullable=True),
+        "industria": Column(str, nullable=True),   # info["industry"] de Yahoo: regla de financieras (etapa 3)
     },
     strict=True,
 )
