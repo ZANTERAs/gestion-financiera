@@ -86,12 +86,14 @@ advertencia sobre el backtest), exclusiones, limitaciones, mejoras futuras y dis
 - Las primas se cargan en `config/config.yaml` con valor (decimales), fecha, fuente y vencimiento:
   ```yaml
   prima_pais:
-    AR: {valor: 0.0650, fecha: 2026-10-02, fuente: "JP Morgan EMBI, cierre diario vía Ámbito", vence_dias: 30}
+    AR: {valor: 0.0588, fecha: 2026-10-08, fuente: "JP Morgan EMBI, cierre diario vía Rava Bursátil", vence_dias: 30}
     BR: {valor: 0.0213, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
   ```
   La etapa 3 **falla** si `valor` está vacío y **avisa** si `fecha` supera `vence_dias`.
 - **Fuentes, una por país y siempre la misma**, para que la serie sea comparable semana a semana:
-  - **AR:** EMBI de JP Morgan (cierre diario, vía Ámbito); vence a los 30 días.
+  - **AR:** EMBI de JP Morgan, cierre diario vía Rava Bursátil (histórico por fecha en
+    `rava.com/cotizaciones/historico/riesgo-pais/AAAA/MM/DD`); vence a los 30 días. Si el cierre del
+    día no está publicado, se usa el último disponible con su fecha real.
   - **BR, ZA, CN, TW, UY:** tabla de Damodaran (NYU Stern), columna "Adj. Default Spread",
     actualización 2026-01-05; vence a los 365 días (se publica una o dos veces por año).
   - **Mercados desarrollados** (US, CA, GB, IE, DE, FR, NL, CH, AU, JP, SE, NO): prima 0
