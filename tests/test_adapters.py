@@ -45,6 +45,7 @@ def cache_sintetico(cfg):
         data._guardar(cf, c / "estados" / f"{und}_cashflow.parquet")
         data._guardar(fin, c / "estados" / f"{und}_financials.parquet")
         data._guardar(ohlcv_sintetico(base=base, seed=seed), c / "diario" / f"{und}.parquet")
+        data._guardar(pd.DataFrame({"Dividends": pd.Series(dtype=float)}), c / "dividendos" / f"{und}.parquet")
     fx_eur = ohlcv_sintetico(seed=9) * 0 + 1.1
     data._guardar(fx_eur.assign(Volume=0.0), c / "diario" / "EURUSD=X.parquet")
     return c
@@ -150,6 +151,53 @@ def test_etapas_2_y_3_registran_excluidos_por_etapa(cfg, cache_sintetico):
 def _con_info(cfg, und: str, **extra) -> None:
     c = cfg.ruta("cache")
     data._guardar({**data.cargar_info(und, c), **extra}, c / "info" / f"{und}.json")
+
+
+def _con_dividendos(cfg, und: str, monto: float) -> None:
+    """Un pago de `monto` un mes antes del último precio (dentro de los 12 meses del DDM)."""
+    c = cfg.ruta("cache")
+    fecha = data.cargar_diario(und, c).index.max() - pd.Timedelta(days=30)
+    data._guardar(pd.DataFrame({"Dividends": [monto]}, index=pd.DatetimeIndex([fecha])), c / "dividendos" / f"{und}.parquet")
+
+
+def test_ddm_usa_los_dividendos_pagados_de_la_cache(cfg, cache_sintetico):
+    _con_info(cfg, "AAPL", dividendRate=4.0)                 # forward de Yahoo: ya no se usa
+    assert valuation.valuar_uno("AAPL", cfg)["ddm"] is None
+    _con_dividendos(cfg, "AAPL", 4.0)
+    assert valuation.valuar_uno("AAPL", cfg)["ddm"] > 0
+
+
+def test_ddm_no_depende_del_dia_en_que_se_corre(cfg, cache_sintetico, monkeypatch):
+    """Misma caché con --fecha 2026-10-03: el DDM es el mismo corrida hoy o dentro de un mes (as_of = último precio)."""
+    c, run_dir = cfg.ruta("cache"), cfg.ruta("runs") / "2026-10-03"
+    pipeline.etapa_0(cfg, run_dir)
+    pipeline.etapa_2(cfg, run_dir)
+    pipeline.fundamentals(cfg, ["AAPL", "BAS.DE", "ROTO"]).to_parquet(run_dir / "fundamentals.parquet")
+    diario = data.cargar_diario("AAPL", c)
+    diario.index = pd.bdate_range(end="2026-10-02", periods=len(diario))
+    data._guardar(diario, c / "diario" / "AAPL.parquet")
+    # con as_of = hoy + 1 mes el pago del 2025-10-20 saldría de la ventana de 12 meses
+    pagos = pd.DatetimeIndex(["2025-10-20", "2026-01-20", "2026-04-20", "2026-07-20"])
+    data._guardar(pd.DataFrame({"Dividends": 1.0}, index=pagos), c / "dividendos" / "AAPL.parquet")
+    monkeypatch.setattr(pipeline, "commits_submodules", lambda raiz: {})
+    monkeypatch.setattr(pipeline.config_mod, "cargar", lambda ruta: cfg)
+    fa = importar_vendor("valuation", "fundamental_analysis")
+
+    filas = []
+    for hoy in (date(2026, 10, 9), date(2026, 11, 9)):
+        class Hoy(date):
+            @classmethod
+            def today(cls):
+                return hoy
+        for mod in (fa, valuation, pipeline):
+            monkeypatch.setattr(mod, "date", Hoy)
+        pipeline.main(["--only", "3", "--fecha", "2026-10-03"])
+        filas.append(pd.read_parquet(run_dir / "valuation.parquet").set_index("ticker").loc["AAPL"])
+    hoy_, en_un_mes = filas
+    esperado = fa.ddm_valuation(data.cargar_info("AAPL", c), hoy_.wacc_usado, data.cargar_dividendos("AAPL", c),
+                                date(2026, 10, 2))
+    assert hoy_.as_of == pd.Timestamp("2026-10-02")
+    assert hoy_.ddm == en_un_mes.ddm == pytest.approx(esperado) and esperado > 0
 
 
 def test_beta_negativa_usa_el_piso(cfg, cache_sintetico):
@@ -266,8 +314,16 @@ def test_regla_financieras_por_industria(cfg, cache_sintetico, ticker, industria
     assert fila["dcf_aplica"] is conserva_dcf and (fila["ev_ebitda"] is not None) is conserva_dcf
 
 
+def test_financieras_extra_por_ticker(cfg, cache_sintetico):
+    assert cfg["valuacion"]["financieras_extra"]["AXP"] == "holding bancario financiado con depósitos"
+    cfg["valuacion"]["financieras_extra"] = {"AAPL": "holding bancario financiado con depósitos"}
+    fila = valuation.valuar_uno("AAPL", cfg, industria="Credit Services")   # la industria sola no la haría financiera
+    assert not fila["dcf_aplica"] and fila["ev_ebitda"] is None
+    assert fila["nota_modelos"] == "DCF y EV/EBITDA: no aplica a financieras (holding bancario financiado con depósitos)"
+
+
 def test_financieras_sin_dcf_ni_ev_ebitda(cfg, cache_sintetico):
-    _con_info(cfg, "AAPL", dividendRate=4.0)
+    _con_dividendos(cfg, "AAPL", 4.0)
     normal = valuation.valuar_uno("AAPL", cfg, industria="Consumer Electronics")
     assert normal["dcf_aplica"] and normal["ev_ebitda"] is not None and normal["n_modelos"] == 4
     fin = valuation.valuar_uno("AAPL", cfg, industria="Banks - Regional")

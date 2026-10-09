@@ -37,6 +37,8 @@ valuacion:
   simulaciones: 10000
   wacc_min: 0.07             # piso absoluto: wacc_usado = max(auto_wacc + prima_pais, wacc_min)
   dcf_margen_min: 0.03       # si wacc_usado - crecimiento terminal < margen, el DCF no aplica
+  financieras_extra:         # ticker CEDEAR: motivo. Financieras fuera de la regla por industria de Yahoo
+    AXP: "holding bancario financiado con depósitos"
   prima_pais:                # prima de riesgo país sumada al WACC según universe.csv:pais (país donde opera)
     # valor en decimales; la etapa 3 avisa si fecha supera vence_dias (default 30) y falla si valor está vacío.
     # ojo YAML: citar claves como "NO" (Noruega), si no se leen como false
