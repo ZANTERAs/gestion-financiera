@@ -193,7 +193,8 @@ def construir(cands: pd.DataFrame, cfg: Config, sectores: pd.Series, tope_activo
     if ced.empty:
         motivo = "sin CEDEARs aprobados"
     else:
-        motivo = "; ".join(f"{k} {v:.1%}" for k, v in recorte.items() if v > EPS)
+        motivo = "; ".join(f"{k} {v:+.1%}" if k == "banda sin operación" else f"{k} {v:.1%}"
+                           for k, v in recorte.items() if abs(v) > EPS)   # la banda puede restar liquidez
     liq = pd.DataFrame([{"ticker": LIQUIDEZ, "bloque": "liquidez", "sector": "", "score": float("nan"),
                          "peso_objetivo": 0.0, "peso": liquidez, "motivo": motivo}])
     ced["alerta"] = ["revisar manualmente: upside > 100%" if u > UPSIDE_REVISAR and w > EPS else ""

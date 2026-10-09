@@ -315,6 +315,7 @@ def test_cambio_de_medio_punto_no_se_ejecuta(cfg_cartera):
     assert w.at["XOM", "peso"] == pytest.approx(0.10)             # nuevo
     sin_banda = build.construir(cands, cfg_cartera, SECTORES).set_index("ticker")
     assert w.at[build.LIQUIDEZ, "peso"] == pytest.approx(sin_banda.at[build.LIQUIDEZ, "peso"] + 0.005)
+    assert w.at[build.LIQUIDEZ, "motivo"].endswith("banda sin operación +0.5%")
 
 
 def test_la_banda_respeta_los_topes(cfg_cartera):

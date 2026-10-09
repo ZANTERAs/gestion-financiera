@@ -1,41 +1,59 @@
-# Contexto para retomar — gestion-financiera
+# gestion-financiera — contexto para Claude Code
 
-> **Para la próxima sesión:** leé este archivo completo antes de hacer nada. Al final está el
-> prompt original (rol, objetivo, contratos, reglas, criterios de aceptación). Los pasos 1-6 del
-> "Orden de trabajo" están cerrados y los criterios de aceptación se cumplen. **Lo siguiente está en §0.**
+> Claude Code carga este archivo al abrir el repo. Leelo completo antes de hacer nada: §0 es dónde
+> quedamos y qué sigue; al final está el prompt original (rol, objetivo, contratos, reglas, criterios
+> de aceptación). Los pasos 1-6 del "Orden de trabajo" están cerrados.
+>
+> **Cómo trabaja el usuario:** paso a paso; al cerrar cada paso, mostrar `python -m pytest -q`.
+> Preguntar antes de cambiar la lógica de los modelos. Los PRs de los repos de vendor/ no se
+> mergean hasta que el usuario los revise. Cuenta de GitHub: ZANTERAs.
 
 Última actualización: 2026-10-09.
 
 ---
 
-## 0. Próxima sesión: dónde quedamos (2026-10-09)
+## 0. Próxima sesión: dónde quedamos (2026-10-09, segunda tanda)
 
-1. **PR #2 (DDM trailing 12m) mergeado** a main de cedear-fundamental-analysis (b5cf631) con los ajustes del
-   usuario: comentario `# Limitation:`, README con dividendos extraordinarios tratados como recurrentes,
-   `valuate()` siempre con argumentos nombrados (CLI y adaptador) + test del CLI de punta a punta que verifica
-   el WACC. vendor/valuation `pipeline-api` = ed940b5 (pusheado). Monorepo main 77b850c → dc0587f.
-   Financieras: regla por industria + `valuacion.financieras_extra` en config (AXP: "holding bancario
-   financiado con depósitos"). Test: misma caché con `--fecha 2026-10-03` da el mismo DDM corrida hoy o en
-   un mes (as_of = último precio). FUTURE_IMPROVEMENTS: dividendo por últimos N pagos según frecuencia.
-   Tests: 95 passed (monorepo), 8 (valuación).
-2. **Corrida semanal completa 2026-10-09 hecha** (`runs/2026-10-09/`, 32 min 27 s: 4a 25 min entrenando VIST
-   y EQNR, 4b 6 min). Prima AR 0,0588 (EMBI 2026-10-08 vía Rava Bursátil; fuente nueva en README).
-   Cartera: ADBE/GLOB/MBG 10%, BP 8,35%, SUZB3 7,28%, ACN 6,80%, VIST 6,11%, TTE 5,94%, EQNR 5,72%,
-   KGC 5,63%; Panel Líder 20%; liquidez 4,18%; vol 18,2%, dd −23,4%, dentro del perfil.
-   vs 03/10: salen SHEL (precios: heat 74→62) y CAAP (DDM nuevo: un único pago de USD 0,908 el 2026-08-31
-   da DDM 7,47 y baja la mediana 35,65 → 29,84; ¿dividendo extraordinario?); entran VIST (precios, ocupa el
-   lugar de SHEL) y EQNR (DDM: hereda el lugar de CAAP). Prima AR y financieras: sin entradas/salidas
-   (financieras: PYPL pasa la etapa 3 pero queda fuera del top 10). Atribución por contrafácticos de
-   etapas 3 y 5 sobre la caché de hoy + Shapley de los 3 factores: scratchpad de la sesión `atribucion.py`.
-3. BK sigue fallando en Yahoo (404, "possibly delisted") desde el 03/10: revisar el ticker en universe.csv.
-4. **Siguiente:** sección "Cambios respecto de la corrida anterior" en el reporte (entradas, salidas,
-   cambios de peso vs weights.csv de la corrida completa previa en runs/); `.bat`/`.ps1` para el Programador de
-   tareas que corra la semanal completa con log en `runs/<fecha>/` + instrucciones (lo registra el usuario);
-   renombrar este archivo a `CLAUDE.md` del monorepo.
+1. **Hecho y pusheado (main):** BK → subyacente BNY (cambio de ticker en NYSE 21/05/2026; CEDEAR sigue `BK`
+   según la última tabla disponible, no confirmado en el listado oficial de BYMA); limitaciones del reporte leídas
+   de `## Limitaciones conocidas` del README (única fuente; `build_report.limitaciones`); **histéresis**
+   (`cartera.n_posiciones/entrada_*/permanencia_*/top_n_*/banda_sin_operacion`, `seleccionar` en etapa 3,
+   banda en `construir`), **sección "Cambios respecto de la corrida anterior"** (etapa 7: `cambios.csv`,
+   rotación, atribución Shapley en `report/atribucion.py` sólo si cambió config o un submodule);
+   `scripts/corrida_semanal.bat` + instrucciones en el README (lo registra el usuario); FUTURE_IMPROVEMENTS
+   (payout ≥ 30%, costos de transacción). `screening.top_n_pronostico` y `valuacion.upside_min` ya no existen
+   (→ `cartera.top_n_entrada`, `cartera.entrada_upside_min`). Tests: 106 passed.
+2. **PR #3 (DDM sólo con dividendo recurrente: pagos en ≥ 2 de los últimos 3 años) — NO mergear hasta que el
+   usuario lo revise.** https://github.com/ZANTERAs/cedear-fundamental-analysis/pull/3 (rama
+   `fix/ddm-dividendo-recurrente`). Efecto sobre el 09/10: sólo CAAP (+21,6% → +55,8%, puesto 12 → 5) y PYPL
+   (+11,9% → +29,7%, 17 → 10); salen del top 10 TTE y EQNR. Integración en ramas LOCALES: vendor/valuation
+   `pipeline-api-recurrente` (1d937dd) y monorepo `ddm-recurrente` (nota "DDM: dividendo no recurrente";
+   96 tests en esa rama, antes de la histéresis: rebasear sobre main al integrar). Al aprobar: merge PR #3 →
+   `pipeline-api` ← `pipeline-api-recurrente` → push → monorepo: merge `ddm-recurrente` (resolver contra la
+   histéresis) → submodule en commit pusheado → pytest → push.
+3. **Re-corrida del 09/10 contra el 03/10** (sin pisar `runs/2026-10-09/`, que sigue siendo la corrida oficial
+   sin histéresis): `runs/2026-10-09-sin-histeresis/` (reproduce la oficial: entran VIST y EQNR, salen CAAP y
+   SHEL, rotación 13,65%) y `runs/2026-10-09-con-histeresis/` (se quedan las 10 del 03/10, 0 entradas/salidas,
+   2 cambios ≥ banda: CAAP 6,08 → 4,66, SUZB3 6,45 → 7,46; BP, KGC, ACN, TTE y SHEL quedan por la banda;
+   rotación 1,42%; vol 17,7%, dd −22,8%). **Pregunta abierta:** cuál toma como referencia la próxima semana
+   (hoy es `runs/2026-10-09/weights.csv`, la oficial sin histéresis).
+4. **Siguiente:** que el usuario revise PR #3 y registre la tarea semanal; corrida semanal del 2026-10-16
+   (cargar EMBI antes). Mejoras pendientes en FUTURE_IMPROVEMENTS.
 5. **Más adelante, en este orden:** PRs `pipeline-api` → main en los 5 repos; revisión del monorepo para hacerlo
    público (rutas personales, datos privados en config); walk-forward de punta a punta.
 
-Última corrida completa: `runs/2026-10-09/` (ver punto 2). Anterior: `runs/2026-10-03/`. Tests: 95 passed (main).
+Última corrida completa oficial: `runs/2026-10-09/` (sin histéresis). Anterior: `runs/2026-10-03/`.
+
+### Corrida 2026-10-09 (primera semanal completa, antes de la histéresis)
+
+- `runs/2026-10-09/`, 32 min 27 s (4a 25 min entrenando VIST y EQNR, 4b 6 min). Prima AR 0,0588 (EMBI
+  2026-10-08 vía Rava Bursátil). Cartera: ADBE/GLOB/MBG 10%, BP 8,35%, SUZB3 7,28%, ACN 6,80%, VIST 6,11%,
+  TTE 5,94%, EQNR 5,72%, KGC 5,63%; Panel Líder 20%; liquidez 4,18%; vol 18,2%, dd −23,4%.
+- vs 03/10: salen SHEL (mercado: heat 74→62) y CAAP (DDM nuevo: un único pago de USD 0,908 el 2026-08-31 da
+  DDM 7,47 y baja la mediana 35,65 → 29,84); entran VIST (mercado, lugar de SHEL) y EQNR (DDM, lugar de CAAP).
+  La atribución integrada (`report/atribucion.py`) reproduce el análisis ad hoc de esa sesión.
+- PR #2 (DDM trailing 12m) mergeado (b5cf631); `valuate()` con argumentos nombrados + test del CLI de punta a
+  punta; AXP en `valuacion.financieras_extra`; test de DDM independiente del día de corrida.
 
 ---
 
@@ -230,7 +248,7 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
   bloque local). Lo recortado → fila LIQUIDEZ con motivo, **sin redistribuir**. run.json: `liquidez {peso, motivo}`.
   Corrida 2026-10-03: BP/CVX/TTE 8% c/u (Energía al 30% con PAMP), CRM 10%, local 20%, LIQUIDEZ 46%.
 - 2026-10-03 (decisión): filtro etapa 3 = sólo `upside_mediana ≥ 0.10` (P ya no es vía). Etapas 2-3 sobre todo el
-  universo; prioridad = 0,5·heat/100 + 0,5·clip(upside,0,1)·P (P NaN → 0); top 10 (`screening.top_n_pronostico`)
+  universo; prioridad = 0,5·heat/100 + 0,5·clip(upside,0,1)·P (P NaN → 0); top 10 (`screening.top_n_pronostico`; desde el 2026-10-09, histéresis con `cartera.*`)
   → run.json `top_pronostico`, que es lo que entra a 4a/4b **y a la cartera** (supuesto mío, confirmar).
   Corrida: 23/137 aprueban; LIQUIDEZ 2%.
 - Etapa 6: `adapters/risk_r.py` escribe runs/<f>/riesgo/{precios,pesos}.csv (USD, ventana anios_backtest, LIQUIDEZ = precio
