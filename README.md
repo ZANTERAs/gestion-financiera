@@ -160,6 +160,13 @@ tiende a verse peor que el del benchmark sin decir nada sobre lo que viene. El r
 esa comparación siempre con esta advertencia. Medir la estrategia requiere un walk-forward de
 punta a punta (ver `FUTURE_IMPROVEMENTS.md`).
 
+## Universo (`config/universe.csv`)
+
+`cedear` es el código en BYMA y `underlying` el ticker de Yahoo del subyacente; pueden diferir
+cuando el subyacente cambia de ticker y BYMA mantiene el código del CEDEAR (Barrick: CEDEAR `B`;
+BNY Mellon: CEDEAR `BK`, subyacente `BNY` desde el 21/05/2026). **Un 404 de Yahoo se revisa primero
+como posible cambio de ticker (casos: GOLD → B, BK → BNY).**
+
 ## Sector y región
 
 - **Sector:** `info["sector"]` de Yahoo, leído en la etapa 1 y guardado en
