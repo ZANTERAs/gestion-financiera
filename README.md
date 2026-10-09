@@ -173,11 +173,14 @@ punta a punta (ver `FUTURE_IMPROVEMENTS.md`).
 - **Piso de WACC:** `wacc_min = 0.07`, para betas no confiables (negativas o casi nulas).
 - **Tope de crecimiento:** `g_usado = min(crecimiento, wacc_usado − 0.02)`; con `g ≥ WACC` los
   flujos descontados del DCF crecerían año a año.
-- **Financieras:** en el sector `Financial Services` el DCF y EV/EBITDA no aplican
-  (`dcf_aplica = False`, `nota_modelos: no aplica a financieras`): el flujo operativo de un banco
-  incluye depósitos y préstamos y su "deuda" es materia prima, así que ambos modelos dan valores sin
-  sentido (ej. BBAS3: DCF 25 veces el precio). Quedan Graham y DDM; sin DCF no hay Monte Carlo y
-  P(subvaluada) se imputa 0,5. La regla alcanza también a medios de pago (V, MA, PYPL, COIN).
+- **Financieras:** en bancos, aseguradoras y Capital Markets (industria de Yahoo `Banks - *`,
+  `Insurance - *`, `Capital Markets`) el DCF y EV/EBITDA no aplican (`dcf_aplica = False`,
+  `nota_modelos: no aplica a financieras`): el flujo operativo de un banco incluye depósitos y
+  préstamos y su "deuda" es materia prima, así que ambos modelos dan valores sin sentido (ej. BBAS3:
+  DCF 25 veces el precio). Quedan Graham y DDM; sin DCF no hay Monte Carlo y P(subvaluada) se imputa
+  0,5. Medios de pago (V, MA, PYPL), COIN y BX conservan los cuatro modelos. Excepciones por ticker
+  en `valuacion.financieras_extra` de `config.yaml`, con su motivo (AXP: holding bancario financiado
+  con depósitos).
 - **Mínimo de modelos:** si el composite tiene menos de 2 modelos válidos (valor > 0), el
   ticker no pasa (`motivo: composite con un solo modelo`); `n_modelos` queda en `valuation.parquet`.
 - **Estados viejos:** si el último cierre contable tiene más de 16 meses respecto del último
@@ -188,6 +191,10 @@ punta a punta (ver `FUTURE_IMPROVEMENTS.md`).
 
 ## Limitaciones conocidas
 
+- **Dividendo del DDM:** es la suma de lo pagado en los 365 días previos al último precio. Los
+  dividendos extraordinarios de esa ventana entran en la suma y el DDM los trata como recurrentes;
+  una fecha ex corrida puede dejar 3 pagos trimestrales adentro (MU), y a algunos tickers les faltan
+  pagos en el historial de Yahoo (ACN, TTE, KGC, PAAS, AZN): en ambos casos el DDM sale bajo.
 - **Kd sin spread de crédito:** el repo de valuación toma `Kd = tasa libre de riesgo (4,5%)` para
   todas las empresas; una empresa endeudada o de peor calificación queda con un WACC subestimado.
 - **Prima país en el WACC:** se suma al WACC ya mezclado. Al despejar `Ke` del WACC para el DDM,

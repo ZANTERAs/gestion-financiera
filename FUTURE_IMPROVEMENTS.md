@@ -44,3 +44,10 @@ Cuando haya corridas semanales, el reporte debería abrir con una sección de di
 el motivo de la salida, tomado de `run.json → excluidos`), cambios de peso por encima de un umbral
 (ej. ±1 pp), cambios de sector o de alerta, y si cambió el estado del perfil de riesgo. Requiere
 elegir la corrida de referencia (la completa más reciente, nunca una `-fast`).
+
+## Dividendo del DDM por cantidad de pagos
+
+Hoy el DDM suma lo pagado en una ventana fija de 365 días antes del último precio. Mejor: los
+últimos N pagos según la frecuencia detectada en el historial (4 si es trimestral, 2 si es
+semestral, 1 si es anual). Resuelve MU (una fecha ex corrida deja 3 pagos trimestrales en la
+ventana) y MBG (anclar la ventana en la última fecha ex duplica el pago anual).

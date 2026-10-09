@@ -59,7 +59,8 @@ def wacc_a_usar(fa, info: dict, pais: str, primas: dict[str, float], wacc_min: f
 
 
 # Prefijos de industria de Yahoo: bancos, aseguradoras y Capital Markets (decisión 2026-10-07).
-# Credit Services (V, MA, PYPL, AXP), Asset Management (BX), COIN e Insurance Brokers no entran.
+# Credit Services (V, MA, PYPL), Asset Management (BX), COIN e Insurance Brokers no entran.
+# Excepciones por ticker en config `valuacion.financieras_extra` (AXP, 2026-10-09).
 INDUSTRIAS_FINANCIERAS = ("Banks - ", "Insurance - ", "Capital Markets")
 NOTA_FINANCIERAS = "DCF y EV/EBITDA: no aplica a financieras"
 
@@ -68,7 +69,8 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
                industria: str | None = None) -> dict:
     """Valúa un CEDEAR sobre su subyacente y decide si pasa el filtro.
 
-    En financieras (industria de Yahoo en `INDUSTRIAS_FINANCIERAS`) DCF y EV/EBITDA no aplican:
+    En financieras (industria de Yahoo en `INDUSTRIAS_FINANCIERAS` o ticker en `financieras_extra`)
+    DCF y EV/EBITDA no aplican:
     el flujo operativo de un banco incluye depósitos y préstamos y la "deuda" es su materia prima.
     Quedan Graham y DDM, y rige igual la regla de mínimo 2 modelos.
 
@@ -89,14 +91,15 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
     # Se trata igual que un FCF no disponible: sin cash flow el repo no calcula DCF ni
     # Monte Carlo, y el composite promedia los modelos restantes.
     dcf_fuera = wacc_usado - fa.TERMINAL_GROWTH < v_cfg["dcf_margen_min"]
-    financiera = isinstance(industria, str) and industria.startswith(INDUSTRIAS_FINANCIERAS)
+    motivo_extra = (v_cfg.get("financieras_extra") or {}).get(ticker)
+    financiera = bool(motivo_extra) or (isinstance(industria, str) and industria.startswith(INDUSTRIAS_FINANCIERAS))
     # Tope de crecimiento: con g ≥ WACC los flujos descontados crecen año a año.
     g_usado = min(v_cfg["crecimiento"], wacc_usado - v_cfg["crecimiento_margen"])
     as_of = data.cargar_diario(und, cache).index.max().normalize()
     # DDM con el dividendo pagado en los 12 meses previos a as_of (por ADR, moneda del precio).
-    v = fa.valuate(info, None if dcf_fuera or financiera else cashflow, financials, growth_rate=g_usado,
-                   wacc=wacc_usado, years=v_cfg["anios"], include_mc=True, n_sims=v_cfg["simulaciones"],
-                   dividends=data.cargar_dividendos(und, cache), as_of=as_of.date())
+    v = fa.valuate(info=info, cashflow=None if dcf_fuera or financiera else cashflow, financials=financials,
+                   growth_rate=g_usado, wacc=wacc_usado, years=v_cfg["anios"], include_mc=True,
+                   n_sims=v_cfg["simulaciones"], dividends=data.cargar_dividendos(und, cache), as_of=as_of.date())
     precio, mc = v["current_price"], v["mc"]
     ev = None if financiera else v["ev_val"]
     # Mismo criterio que el composite del repo: un modelo vale si dio un número positivo.
@@ -119,7 +122,7 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
         # Sin Monte Carlo (DCF no aplicable) P se imputa neutra (0,5) y queda marcada.
         "p_subvaluada": float(np.mean(mc["iv"] > precio)) if mc and precio else 0.5,
         "p_imputada": not (mc and precio),
-        "nota_modelos": NOTA_FINANCIERAS if financiera else
+        "nota_modelos": f"{NOTA_FINANCIERAS} ({motivo_extra})" if motivo_extra else NOTA_FINANCIERAS if financiera else
                         ("DCF: WACC demasiado cerca del crecimiento terminal" if dcf_fuera else ""),
     }
 
