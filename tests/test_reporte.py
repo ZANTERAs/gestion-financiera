@@ -55,3 +55,14 @@ def test_grupos_correlacionados_y_probabilidades():
     assert build_report.prob(0.995) == ">99%" and build_report.prob(0.994) == "99%"
     assert build_report.motivo_legible("ValueError: sin datos") == "sin datos en Yahoo"
     assert build_report.categoria("upside mediana -3.1% bajo umbral") == build_report.categoria("upside mediana -70.7% bajo umbral")
+
+
+def test_limitaciones_del_reporte_salen_del_readme(tmp_path):
+    from core.config import RAIZ
+    lim = build_report.limitaciones(RAIZ)
+    fin = next(l for l in lim if l.startswith("<b>Financieras:</b>"))
+    assert "financieras_extra" in fin and "AXP" in fin and "Credit Services (V, MA, PYPL), COIN" in fin
+    assert not any("sector Financial Services" in l for l in lim)
+    (tmp_path / "README.md").write_text("# x\n\n## Limitaciones conocidas\n\n- **A:** uno\n  dos `c` & d\n- **B:** tres\n\n## Otra\n- no\n",
+                                        encoding="utf-8")
+    assert build_report.limitaciones(tmp_path) == ["<b>A:</b> uno dos c &amp; d", "<b>B:</b> tres"]

@@ -6,6 +6,7 @@ import json
 import logging
 import re
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 import matplotlib
 
@@ -46,22 +47,15 @@ DISCLAIMER = (
     "Proyecto educativo. <b>No es una recomendación de inversión</b> ni asesoramiento financiero. Los datos "
     "provienen de Yahoo Finance y pueden estar demorados, incompletos o ser incorrectos; los modelos pueden "
     "equivocarse. Hacé tu propio análisis antes de invertir.")
-LIMITACIONES = [
-    "<b>Backtest:</b> riesgo de las posiciones actuales, no desempeño; sesgo de selección en contra en un filtro de valor.",
-    "<b>Bandas del pronóstico 20d:</b> en el walk-forward cubren menos que lo nominal; se muestran siempre con su cobertura histórica.",
-    "<b>P(subvaluada):</b> sale del Monte Carlo del DCF solo (no de los demás modelos); sin DCF se imputa 0,5.",
-    "<b>Financieras:</b> en el sector Financial Services el DCF y EV/EBITDA no aplican (el flujo operativo incluye "
-    "depósitos y préstamos); quedan Graham y DDM, con el mínimo de 2 modelos. La regla alcanza también a medios de "
-    "pago (V, MA, PYPL, COIN), donde el DCF sí sería razonable.",
-    "<b>Kd sin spread de crédito:</b> el costo de la deuda es la tasa libre de riesgo para todas las empresas.",
-    "<b>Prima país:</b> se suma al WACC; al despejar Ke para el DDM queda amplificada por 1/0,70. "
-    "AR (EMBI, spread de mercado diario) y el resto (Damodaran, default spread por rating) son medidas parecidas, no idénticas.",
-    "<b>Sector:</b> clasificación de Yahoo (parecida a GICS, no idéntica), con overrides documentados en universe.csv.",
-    "<b>Múltiplos EV/EBITDA:</b> fijos por sector en el repo de valuación, no por peers.",
-    "<b>Estados contables:</b> se aceptan hasta 16 meses de antigüedad; los ratios CEDEAR están cargados de memoria (ratio_verificado = False).",
-    "<b>Timing 1 semana:</b> sólo para subyacentes que cotizan en EE.UU.; es informativo y no cambia el score.",
-    "<b>Pronóstico en USD:</b> el OHLC de subyacentes no-USD se convierte con el tipo de cambio diario; el volumen queda en su unidad.",
-]
+def limitaciones(raiz: Path) -> list[str]:
+    """Bullets de "## Limitaciones conocidas" del README en markup de reportlab: el README es la única fuente."""
+    readme = raiz / "README.md"
+    texto = readme.read_text(encoding="utf-8") if readme.exists() else ""
+    if "## Limitaciones conocidas" not in texto:
+        return []
+    seccion = texto.split("## Limitaciones conocidas", 1)[1].split("\n## ", 1)[0]
+    items = re.split(r"^- ", re.sub(r"<!--.*?-->", "", seccion, flags=re.S), flags=re.M)[1:]
+    return [re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", escape(" ".join(i.split()))).replace("`", "") for i in items]
 
 
 # ── formato ───────────────────────────────────────────────────────────────────
@@ -490,7 +484,7 @@ def seccion_cierre(raiz: Path, est: Estilos) -> list:
         mejoras = [l[3:].strip() for l in fi.read_text(encoding="utf-8").splitlines() if l.startswith("## ")]
     return [
         PageBreak(), Paragraph("Limitaciones", est.h2),
-        *[Paragraph(f"• {l}", est.p) for l in LIMITACIONES],
+        *[Paragraph(f"• {l}", est.p) for l in limitaciones(raiz)],
         Paragraph("Mejoras futuras (FUTURE_IMPROVEMENTS.md)", est.h2),
         *[Paragraph(f"• {m}", est.p) for m in mejoras],
         Paragraph("Aviso", est.h2), Paragraph(DISCLAIMER, est.aviso),

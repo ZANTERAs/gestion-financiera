@@ -75,6 +75,8 @@ detalle por ticker (modelos de valuación, mediana, upside, P(subvaluada) marcan
 imputada, heat, IC, conf, P50 a 20 ruedas y banda **con su cobertura histórica**), riesgo
 (cartera vs benchmark 20/80 vs MERVAL, curva de valor, drawdown y correlaciones, con la
 advertencia sobre el backtest), exclusiones, limitaciones, mejoras futuras y disclaimer.
+Las limitaciones se leen de la sección **Limitaciones conocidas** de este README y las mejoras
+futuras de los títulos de `FUTURE_IMPROVEMENTS.md`: editar ahí, no en el código del reporte.
 **Entrada escalonada** = 50% del peso ahora y 50% a la semana siguiente.
 
 ## Prima de riesgo país en el WACC (etapa 3)
@@ -200,6 +202,18 @@ como posible cambio de ticker (casos: GOLD → B, BK → BNY).**
 
 ## Limitaciones conocidas
 
+<!-- El reporte (etapa 7) lee esta sección tal cual: es la única fuente de las limitaciones. -->
+
+- **Backtest:** mide el riesgo de las posiciones actuales, no el desempeño de la estrategia; en un
+  filtro de valor el sesgo de selección va en contra.
+- **Bandas del pronóstico 20d:** en el walk-forward cubren menos que lo nominal; se muestran siempre
+  con su cobertura histórica.
+- **P(subvaluada):** sale del Monte Carlo del DCF solo (no de los demás modelos); sin DCF se imputa 0,5.
+- **Financieras:** DCF y EV/EBITDA no aplican a bancos, aseguradoras y Capital Markets (industria de
+  Yahoo `Banks - *`, `Insurance - *`, `Capital Markets`) ni a los tickers de
+  `valuacion.financieras_extra` (hoy AXP: holding bancario financiado con depósitos), porque su flujo
+  operativo incluye depósitos y préstamos; quedan Graham y DDM, con el mínimo de 2 modelos. Credit
+  Services (V, MA, PYPL), COIN y Asset Management (BX) no están alcanzados y conservan los cuatro modelos.
 - **Dividendo del DDM:** es la suma de lo pagado en los 365 días previos al último precio. Los
   dividendos extraordinarios de esa ventana entran en la suma y el DDM los trata como recurrentes;
   una fecha ex corrida puede dejar 3 pagos trimestrales adentro (MU), y a algunos tickers les faltan
@@ -207,6 +221,15 @@ como posible cambio de ticker (casos: GOLD → B, BK → BNY).**
 - **Kd sin spread de crédito:** el repo de valuación toma `Kd = tasa libre de riesgo (4,5%)` para
   todas las empresas; una empresa endeudada o de peor calificación queda con un WACC subestimado.
 - **Prima país en el WACC:** se suma al WACC ya mezclado. Al despejar `Ke` del WACC para el DDM,
-  toda la prima cae en `Ke` amplificada por `1/0,70`: con AR = 6,5%, `Ke` sube 9,3 pp. Lo correcto
-  es sumarla a `Ke` y a `Kd` por separado, con lo que el WACC subiría
-  `prima × (0,70 + 0,30 × (1 − 0,21)) = prima × 0,937`.
+  toda la prima cae en `Ke` amplificada por `1/0,70` (AR 5,88% → `Ke` +8,4 pp). Lo correcto es
+  sumarla a `Ke` y a `Kd` por separado, con lo que el WACC subiría
+  `prima × (0,70 + 0,30 × (1 − 0,21)) = prima × 0,937`. AR (EMBI, spread de mercado diario) y el
+  resto (Damodaran, default spread por rating) son medidas parecidas, no idénticas.
+- **Sector:** clasificación de Yahoo (parecida a GICS, no idéntica), con overrides documentados en
+  `universe.csv`.
+- **Múltiplos EV/EBITDA:** fijos por sector en el repo de valuación, no por peers.
+- **Estados contables:** se aceptan hasta 16 meses de antigüedad; los ratios CEDEAR están cargados
+  de memoria (`ratio_verificado = False`).
+- **Timing 1 semana:** sólo para subyacentes que cotizan en EE.UU.; es informativo y no cambia el score.
+- **Pronóstico en USD:** el OHLC de subyacentes no-USD se convierte con el tipo de cambio diario; el
+  volumen queda en su unidad.
