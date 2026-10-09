@@ -133,13 +133,13 @@ def test_etapas_2_y_3_registran_excluidos_por_etapa(cfg, cache_sintetico):
     assert run["excluidos"]["ROTO"]["etapa"] == "1"
     assert "AAPL" not in run["excluidos"] and run["top_pronostico"] == ["AAPL"]
 
-    # embudo: un aprobado fuera del top N queda registrado con motivo y no llega a la cartera
-    cfg["screening"]["top_n_pronostico"] = 0
+    # embudo: un aprobado sin lugar en la cartera queda registrado con motivo y no llega a la cartera
+    cfg["cartera"]["n_posiciones"] = 0
     pipeline.etapa_3(cfg, run_dir)
     run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-    assert run["top_pronostico"] == [] and "fuera del top 0" in run["excluidos"]["AAPL"]["motivo"]
+    assert run["top_pronostico"] == [] and "sin lugar: 0 posiciones" in run["excluidos"]["AAPL"]["motivo"]
     assert pipeline.candidatos(run_dir, cfg).empty
-    cfg["screening"]["top_n_pronostico"] = 10
+    cfg["cartera"]["n_posiciones"] = 10
 
     # re-correr la 2 después de la 3 no arrastra exclusiones de la 3 (idempotente)
     pipeline.etapa_2(cfg, run_dir)

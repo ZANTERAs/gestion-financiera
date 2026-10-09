@@ -11,6 +11,8 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
+import shutil
 import subprocess
 import sys
 from datetime import date
@@ -62,12 +64,49 @@ def commits_submodules(raiz: Path) -> dict[str, str]:
 
 # ── etapas ────────────────────────────────────────────────────────────────────
 
+def commit_monorepo(raiz: Path) -> str:
+    """HEAD del monorepo, con "+cambios" si hay archivos modificados sin commitear."""
+    head = subprocess.run(["git", "-C", str(raiz), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    sucio = subprocess.run(["git", "-C", str(raiz), "status", "--porcelain", "--untracked-files=no"],
+                           capture_output=True, text=True).stdout.strip()
+    return (head or "desconocido") + ("+cambios" if sucio else "")
+
+
+def corrida_anterior(run_dir: Path, cfg: Config) -> Path | None:
+    """Última corrida completa anterior (runs/AAAA-MM-DD con weights.csv; nunca una -fast)."""
+    raiz = cfg.ruta("runs")
+    if not raiz.exists():
+        return None
+    previas = [d for d in raiz.iterdir() if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d.name) and d.name < run_dir.name[:10]
+               and (d / "weights.csv").exists()]
+    return max(previas, default=None)
+
+
+def pesos_anteriores(run_dir: Path) -> pd.DataFrame | None:
+    """weights.csv de la corrida anterior que registró la etapa 0 (run.json: corrida_anterior)."""
+    ruta = run_dir / "run.json"
+    prev = json.loads(ruta.read_text(encoding="utf-8")).get("corrida_anterior") if ruta.exists() else None
+    return pd.read_csv(Path(prev) / "weights.csv", keep_default_na=False, na_values=[""]) if prev else None
+
+
+def previos_cedear(run_dir: Path) -> pd.Series | None:
+    """ticker → peso de los CEDEARs con peso > 0 en la corrida anterior (histéresis y banda)."""
+    w = pesos_anteriores(run_dir)
+    if w is None:
+        return None
+    w = w[(w.bloque == "cedear") & (w.peso > 0)]
+    return w.set_index("ticker").peso
+
+
 def etapa_0(cfg: Config, run_dir: Path) -> None:
-    """Config: registra config, hash y commits de submodules en run.json."""
+    """Config: registra config, hash, commits, universo y corrida anterior en run.json."""
     run_dir.mkdir(parents=True, exist_ok=True)
+    cfg.universo.to_csv(run_dir / "universe.csv", index=False)   # la atribución lo usa la semana siguiente
+    prev = corrida_anterior(run_dir, cfg)
     actualizar_run(
         run_dir, fecha=run_dir.name, config=cfg.raw, config_hash=cfg.hash,
-        submodules=commits_submodules(config_mod.RAIZ),
+        submodules=commits_submodules(config_mod.RAIZ), commit=commit_monorepo(config_mod.RAIZ),
+        corrida_anterior=str(prev) if prev else None,
     )
 
 
@@ -198,13 +237,15 @@ def etapa_2(cfg: Config, run_dir: Path) -> None:
     log.info("etapa 2 lista: %d CEDEARs; top 10 de heat = %s", len(df), ", ".join(df.ticker.head(10)))
 
 
-def aprobados(run_dir: Path, cfg: Config) -> pd.DataFrame:
-    """Aprobados de la etapa 3 con heat, sector, prioridad del embudo y score S, ordenados por prioridad."""
+def elegibles(run_dir: Path, cfg: Config) -> pd.DataFrame:
+    """Elegibles de la etapa 3 (pasan todo salvo el umbral de upside) con heat, sector, prioridad y
+    score S, ordenados por prioridad. `pasa` marca a los aprobados (upside ≥ entrada_upside_min)."""
     from portfolio import build
 
     val = schemas.VALUACION.validate(pd.read_parquet(run_dir / "valuation.parquet"))
     heat = schemas.HEAT.validate(pd.read_parquet(run_dir / "heat_scores.parquet"))
-    c = val.loc[val.pasa, ["ticker", "upside", "p_subvaluada", "p_imputada"]].merge(heat[["ticker", "heat"]], on="ticker")
+    c = val.loc[val.elegible, ["ticker", "upside", "p_subvaluada", "p_imputada", "pasa"]].merge(
+        heat[["ticker", "heat"]], on="ticker")
     c["sector"] = c.ticker.map(sectores(run_dir))
     c["prima_pendiente"] = c.ticker.map(cfg.universo.set_index("cedear")["prima_pendiente"])
     c["prioridad"] = build.prioridad(c) if len(c) else []
@@ -213,32 +254,39 @@ def aprobados(run_dir: Path, cfg: Config) -> pd.DataFrame:
 
 
 def etapa_3(cfg: Config, run_dir: Path) -> None:
-    """Valuación de todo el universo screeneado; filtro por upside y embudo al top N por prioridad."""
+    """Valuación de todo el universo screeneado y selección con histéresis (run.json: top_pronostico)."""
     from adapters import valuation
+    from portfolio import build
 
     heat_df = schemas.HEAT.validate(pd.read_parquet(run_dir / "heat_scores.parquet"))
     df = valuation.run(heat_df.ticker.tolist(), cfg, sectores(run_dir, "industria"))
     df.to_parquet(run_dir / "valuation.parquet")
-    ap = aprobados(run_dir, cfg)
-    n = cfg["screening"]["top_n_pronostico"]
-    excluidos = {r.ticker: {"etapa": "3", "motivo": r.motivo} for r in df.itertuples() if not r.pasa}
-    excluidos |= {t: {"etapa": "3", "motivo": f"aprobado pero fuera del top {n} por prioridad"}
-                  for t in ap.ticker.iloc[n:]}
-    actualizar_run(run_dir, etapa="3", excluidos=excluidos, top_pronostico=ap.ticker.head(n).tolist())
-    log.info("etapa 3 lista: %d/%d aprobados; top %d = %s", len(ap), len(df), n,
-             ", ".join(ap.ticker.head(n)) or "ninguno")
+    el = elegibles(run_dir, cfg)
+    previos = previos_cedear(run_dir)
+    cands = df[["ticker", "elegible", "upside", "motivo"]].merge(el[["ticker", "prioridad"]], on="ticker", how="left")
+    seleccion, salen, no_entran = build.seleccionar(cands, [] if previos is None else previos.index, cfg)
+    excluidos = {r.ticker: {"etapa": "3", "motivo": r.motivo} for r in df.itertuples()
+                 if r.ticker not in seleccion and not r.pasa}
+    excluidos |= {t: {"etapa": "3", "motivo": m} for t, m in no_entran.items()}
+    excluidos |= {t: {"etapa": "3", "motivo": f"sale de la cartera: {m}"} for t, m in salen.items()}
+    previas = set(previos.index) if previos is not None else set()
+    actualizar_run(run_dir, etapa="3", excluidos=excluidos, top_pronostico=seleccion,
+                   seleccion={"quedan": [t for t in seleccion if t in previas],
+                              "entran": [t for t in seleccion if t not in previas], "salen": salen})
+    log.info("etapa 3 lista: %d/%d aprobados; cartera (%d) = %s; salen %s", int(df.pasa.sum()), len(df),
+             len(seleccion), ", ".join(seleccion) or "ninguno", ", ".join(salen) or "ninguno")
 
 
 def candidatos(run_dir: Path, cfg: Config, fast: bool = False) -> pd.DataFrame:
-    """Top N del embudo (run.json:top_pronostico) con pronóstico (4a) y timing (4b) si corrieron.
+    """Selección de la etapa 3 (run.json:top_pronostico) con pronóstico (4a) y timing (4b) si corrieron.
 
     Con --fast se ignoran las salidas de 4a/4b y S usa sólo heat y valuación.
     """
     from portfolio import build
 
     top = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["top_pronostico"]
-    ap = aprobados(run_dir, cfg)
-    c = ap[ap.ticker.isin(top)].reset_index(drop=True)
+    el = elegibles(run_dir, cfg)
+    c = el[el.ticker.isin(top)].reset_index(drop=True)
     f4a, f4b = run_dir / "forecast_20d.parquet", run_dir / "timing.parquet"
     if not fast and f4a.exists():
         fc = pd.read_parquet(f4a).rename(columns={"p50": "p50_20d"})
@@ -278,7 +326,7 @@ def etapa_5(cfg: Config, run_dir: Path, fast: bool = False) -> None:
     """Construcción de cartera: escribe weights.csv (incluye la fila LIQUIDEZ)."""
     from portfolio import build
 
-    pesos = build.construir(candidatos(run_dir, cfg, fast), cfg, sectores(run_dir))
+    pesos = build.construir(candidatos(run_dir, cfg, fast), cfg, sectores(run_dir), previos=previos_cedear(run_dir))
     pesos.to_csv(run_dir / "weights.csv", index=False, float_format="%.10g")
     liq = pesos.set_index("ticker").loc[build.LIQUIDEZ]
     actualizar_run(run_dir, liquidez={"peso": float(liq.peso), "motivo": liq.motivo})
@@ -295,12 +343,12 @@ def etapa_6(cfg: Config, run_dir: Path, fast: bool = False) -> None:
 
     r, c = cfg["riesgo"], cfg["cartera"]
     perfil = r["perfiles"][r["perfil"]]
-    cands, sector = candidatos(run_dir, cfg, fast), sectores(run_dir)
+    cands, sector, previos = candidatos(run_dir, cfg, fast), sectores(run_dir), previos_cedear(run_dir)
     precios = pd.read_parquet(run_dir / "prices_usd.parquet")
     tope_activo, tope_sector = c["tope_activo"], c["tope_sector"]
     iteraciones = []
     for vuelta in range(r["max_iteraciones"] + 1):
-        pesos = build.construir(cands, cfg, sector, tope_activo, tope_sector)
+        pesos = build.construir(cands, cfg, sector, tope_activo, tope_sector, previos=previos)
         riesgo = risk_r.run(pesos, precios, cfg, run_dir / "riesgo")
         vol, dd = riesgo["cartera"]["Volatilidad_anualizada"], riesgo["cartera"]["Max_drawdown"]
         dentro = vol <= perfil["vol_max"] and dd >= perfil["drawdown_max"]
@@ -326,9 +374,10 @@ def etapa_6(cfg: Config, run_dir: Path, fast: bool = False) -> None:
 
 
 def etapa_7(cfg: Config, run_dir: Path) -> None:
-    """Reporte PDF de la corrida (runs/<fecha>/report.pdf)."""
-    from report import build_report
+    """Cambios contra la corrida anterior (cambios.csv, con atribución) y reporte PDF (runs/<fecha>/report.pdf)."""
+    from report import atribucion, build_report
 
+    atribucion.calcular(run_dir, cfg)
     ruta = build_report.construir(run_dir, cfg)
     actualizar_run(run_dir, reporte=ruta.name)
 

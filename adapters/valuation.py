@@ -111,7 +111,7 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
     meses_estados = (as_of - cierre_estados).days / 30.44 if cierre_estados is not None else None
 
     fila = {
-        "ticker": ticker, "underlying": und,
+        "ticker": ticker, "underlying": und, "elegible": False,
         "as_of": as_of,
         "precio": precio, "dcf": v["dcf_val"], "graham": v["graham"], "ddm": v["ddm_val"],
         "ev_ebitda": ev, "composite_media": media, "composite_mediana": comp, "n_modelos": n_modelos,
@@ -139,8 +139,8 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
         fila.update(pasa=False, motivo="composite con un solo modelo")
     else:
         # Sólo la mediana decide: P(subvaluada) sale del DCF solo y no puede ganarle (entra al score).
-        up_ok = bool(fila["upside"] >= v_cfg["upside_min"])
-        fila.update(pasa=up_ok, motivo="" if up_ok else f"upside mediana {fila['upside']:+.1%} bajo umbral")
+        up_ok = bool(fila["upside"] >= cfg["cartera"]["entrada_upside_min"])
+        fila.update(elegible=True, pasa=up_ok, motivo="" if up_ok else f"upside mediana {fila['upside']:+.1%} bajo umbral")
 
     tasa = _tasa_usd(moneda, cache)
     for col in MONETARIAS:
@@ -166,10 +166,12 @@ def run(tickers: list[str], cfg: Config, industrias: pd.Series | None = None) ->
         except Exception as e:
             log.warning("valuación de %s falló: %s", t, e)
             filas.append({"ticker": t, "underlying": cfg.underlying(t), "pasa": False,
-                          "wacc_ajustado": False, "dcf_aplica": False, "p_imputada": False, "motivo": f"error: {type(e).__name__}: {e}"})
+                          "wacc_ajustado": False, "dcf_aplica": False, "p_imputada": False, "elegible": False,
+                          "motivo": f"error: {type(e).__name__}: {e}"})
     out = pd.DataFrame(filas).reindex(columns=[
         "ticker", "underlying", "as_of", *MONETARIAS, "n_modelos", "wacc_auto", "wacc_usado", "g_usado", "wacc_ajustado",
-        "dcf_aplica", "cierre_estados", "upside", "p_subvaluada", "p_imputada", "nota_modelos", "pasa", "motivo"])
+        "dcf_aplica", "cierre_estados", "upside", "p_subvaluada", "p_imputada", "nota_modelos", "elegible", "pasa",
+        "motivo"])
     flotantes = MONETARIAS + ["wacc_auto", "wacc_usado", "g_usado", "upside", "p_subvaluada"]
     out["cierre_estados"] = pd.to_datetime(out["cierre_estados"])
     out["n_modelos"] = out["n_modelos"].fillna(0).astype(int)

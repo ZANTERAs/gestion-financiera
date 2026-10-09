@@ -91,7 +91,8 @@ VALUACION = DataFrameSchema(
         "p_subvaluada": Column(float, Check.in_range(0, 1), nullable=True),
         "p_imputada": Column(bool),            # sin Monte Carlo → P = 0,5 (neutro)
         "nota_modelos": Column(str, nullable=True),   # modelos que no aplican y por qué
-        "pasa": Column(bool),
+        "elegible": Column(bool),              # pasa todos los filtros salvo el umbral de upside (permanencia)
+        "pasa": Column(bool),                  # elegible y upside ≥ cartera.entrada_upside_min ("aprobado")
         "motivo": Column(str, nullable=True),
     },
     strict=True,

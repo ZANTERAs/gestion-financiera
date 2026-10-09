@@ -63,6 +63,10 @@ def validar(raw: dict[str, Any]) -> None:
         raise ValueError(
             f"bloque local inviable: su mayor activo pesa {peor:.3f} > tope_activo {c['tope_activo']}"
         )
+    if not (c["permanencia_upside_min"] <= c["entrada_upside_min"] and c["top_n_permanencia"] >= c["top_n_entrada"]):
+        raise ValueError("cartera: la permanencia no puede ser más exigente que la entrada")
+    if c["n_posiciones"] < 1 or not 0 <= c["banda_sin_operacion"] < c["tope_activo"]:
+        raise ValueError("cartera: n_posiciones ≥ 1 y 0 ≤ banda_sin_operacion < tope_activo")
     if raw["riesgo"]["perfil"] not in raw["riesgo"]["perfiles"]:
         raise ValueError(f"riesgo.perfil desconocido: {raw['riesgo']['perfil']}")
 

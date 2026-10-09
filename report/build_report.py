@@ -232,6 +232,8 @@ def _cargar(run_dir: Path) -> dict:
         "fc": leer("forecast_20d.parquet"), "tm": leer("timing.parquet"),
         "ccl": pd.read_parquet(run_dir / "ccl.parquet")["ccl"].dropna(),
         "riesgo": json.loads((run_dir / "risk.json").read_text(encoding="utf-8")),
+        "cambios": pd.read_csv(run_dir / "cambios.csv", keep_default_na=False, na_values=[""])
+                   if (run_dir / "cambios.csv").exists() else None,
     }
 
 
@@ -272,8 +274,8 @@ def seccion_resumen(d: dict, cfg: Config, est: Estilos) -> list:
     embudo = [["Etapa", "Tickers"],
               ["Universo CEDEAR (universe.csv)", universo],
               ["Con datos tras la ingesta → screening (heat)", len(heat)],
-              ["Aprobados en valuación (upside mediana ≥ 10%)", int(val.pasa.sum())],
-              [f"Top {cfg['screening']['top_n_pronostico']} por prioridad (→ pronóstico y cartera)", len(run.get("top_pronostico", []))],
+              [f"Aprobados en valuación (upside mediana ≥ {pct(cfg['cartera']['entrada_upside_min'], 0)})", int(val.pasa.sum())],
+              [f"Cartera con histéresis (máx. {cfg['cartera']['n_posiciones']}) → pronóstico", len(run.get("top_pronostico", []))],
               ["Con peso > 0 en la cartera", int((ced.peso > 0).sum())]]
     primas = [["País", "Prima", "Fecha", "Fuente"]]
     for pais, p in cfg["valuacion"]["prima_pais"].items():
@@ -296,6 +298,52 @@ def seccion_resumen(d: dict, cfg: Config, est: Estilos) -> list:
                 tabla(primas, est, [1.3 * cm, 1.6 * cm, 2.2 * cm, 7.6 * cm])]], colWidths=[11.5 * cm, 13.5 * cm],
               style=[("VALIGN", (0, 0), (-1, -1), "TOP")]),
         Paragraph(f"Prima 0 explícita (mercados desarrollados): {', '.join(desarrollados)}.", est.chico),
+    ]
+
+
+def seccion_cambios(d: dict, cfg: Config, est: Estilos) -> list:
+    """Entradas, salidas (con motivo), cambios de peso ≥ banda y rotación contra la corrida anterior."""
+    t, run, c = d["cambios"], d["run"], cfg["cartera"]
+    titulo = [PageBreak(), Paragraph("Cambios respecto de la corrida anterior", est.h2)]
+    if t is None:
+        return titulo + [Paragraph("Primera corrida completa: no hay corrida anterior con la que comparar.", est.p)]
+    at = run.get("atribucion", {})
+    comps = ["mercado", *at.get("factores", [])]
+    salen = run.get("seleccion", {}).get("salen", {})
+    orden = {"entra": 0, "sale": 1, "cambia": 2}
+    mov = t[t.tipo.isin(list(orden))].assign(_o=lambda x: x.tipo.map(orden)).sort_values(["_o", "delta"])
+    filas = [["Ticker", "Cambio", "Anterior", "Nuevo", "Δ", "Causa", *[f"{x} (pp)" for x in comps], "Motivo"]]
+    for _, r in mov.iterrows():   # los factores se llaman como la config ("valuacion.prima_pais"): r[x], no r.x
+        filas.append([_b(r.ticker, est), r.tipo, pct(r.peso_anterior, 2), pct(r.peso, 2), pct(r.delta, 2, signo=True),
+                      r.causa, *[num(100 * r[x]) if x in t else "—" for x in comps], es(salen.get(r.ticker, ""))])
+    n = mov.tipo.value_counts()
+    rotacion = t.delta.abs().sum() / 2
+    if at.get("factores"):
+        nota = (f"Cambiaron {', '.join(at['factores'])}: el cambio de cada peso se reparte con Shapley rearmando las "
+                f"etapas 3 y 5 con los datos de hoy y cada factor en su versión anterior o nueva; "
+                f"<b>mercado</b> es el resto (precios y datos de Yahoo de la semana).")
+        if not at.get("control", True):
+            nota += " El escenario con todo nuevo no reprodujo la cartera exacta: la diferencia quedó en mercado."
+    else:
+        nota = "Sin cambios de config ni de submodules respecto de la corrida anterior: todo el cambio es <b>mercado</b>."
+    if at.get("no_separables"):
+        nota += f" Cambios no separables (su efecto queda en mercado): {es('; '.join(at['no_separables']))}."
+    anchos = [2 * cm, 1.6 * cm, 1.8 * cm, 1.8 * cm, 1.8 * cm, 3 * cm, *[1.9 * cm] * len(comps)]
+    anchos.append(max(26.5 * cm - sum(anchos), 4 * cm))
+    return titulo + [
+        Paragraph(f"Contra la corrida completa del <b>{at.get('contra', Path(run['corrida_anterior']).name)}</b>: "
+                  f"{n.get('entra', 0)} entradas, {n.get('sale', 0)} salidas y {n.get('cambia', 0)} cambios de peso "
+                  f"≥ {pct(c['banda_sin_operacion'], 0)} (banda sin operación). <b>Rotación de la semana: "
+                  f"{pct(rotacion, 1)}</b> (suma de |Δ peso| / 2, con liquidez y Panel Líder).", est.p),
+        Spacer(1, 4),
+        tabla(filas, est, anchos) if len(filas) > 1 else Paragraph("Sin movimientos.", est.p),
+        Spacer(1, 4),
+        Paragraph(f"<b>Histéresis:</b> entra un CEDEAR nuevo con upside ≥ {pct(c['entrada_upside_min'], 0)} y puesto ≤ "
+                  f"{c['top_n_entrada']} por prioridad; uno en cartera se queda con upside ≥ "
+                  f"{pct(c['permanencia_upside_min'], 0)} y puesto ≤ {c['top_n_permanencia']}; máximo "
+                  f"{c['n_posiciones']} posiciones. Si |Δ peso| < {pct(c['banda_sin_operacion'], 0)} queda el peso anterior "
+                  f"y la diferencia va a liquidez.", est.chico),
+        Paragraph(nota, est.chico),
     ]
 
 
@@ -450,7 +498,9 @@ def categoria(m: str) -> str:
     for clave, cat in [("upside mediana", "upside (mediana) por debajo del 10%"),
                        ("estados en ", "estados contables en otra moneda que la cotización"),
                        ("estados de ", "estados contables de más de 16 meses"),
-                       ("fuera del top", "aprobado, fuera del top 10 por prioridad"),
+                       ("sale de la cartera", "sale de la cartera (no cumple permanencia)"),
+                       ("de entrada", "aprobado, fuera del top de entrada por prioridad"),
+                       ("sin lugar", "aprobado, sin lugar (posiciones completas)"),
                        ("un solo modelo", "menos de 2 modelos de valuación válidos")]:
         if clave in m:
             return cat
@@ -509,7 +559,8 @@ def construir(run_dir: Path, cfg: Config) -> Path:
         canvas.drawRightString(landscape(A4)[0] - 1.6 * cm, 0.8 * cm, f"página {doc_.page}")
         canvas.restoreState()
 
-    historia = (seccion_resumen(d, cfg, est) + seccion_cartera(d, cfg, est) + seccion_tickers(d, est)
+    historia = (seccion_resumen(d, cfg, est) + seccion_cambios(d, cfg, est) + seccion_cartera(d, cfg, est)
+                + seccion_tickers(d, est)
                 + seccion_riesgo(d, est) + seccion_exclusiones(d, est) + seccion_cierre(cfg.raiz, est)
                 + seccion_anexo(d, est))
     doc.build(historia, onFirstPage=pie, onLaterPages=pie)

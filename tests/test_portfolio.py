@@ -258,3 +258,79 @@ def test_sector_override_reemplaza_al_de_yahoo(cfg):
 def test_override_pamp_en_universe_real():
     u = pipeline.config_mod.cargar().universo.set_index("cedear")
     assert u.at["PAMP", "sector_override"] == "Utilities" and "Industrials" in u.at["PAMP", "motivo_override"]
+
+
+# ── histéresis y banda sin operación ──────────────────────────────────────────
+
+def _ranking(n: int, **cambios) -> pd.DataFrame:
+    """n elegibles con prioridad decreciente (puesto i+1) y upside 20%; `cambios` = {ticker: (upside, puesto)}."""
+    filas = [{"ticker": f"T{i:02d}", "elegible": True, "upside": 0.20, "prioridad": 1 - i / 100, "motivo": ""}
+             for i in range(1, n + 1)]
+    df = pd.DataFrame(filas)
+    for t, (up, puesto) in cambios.items():
+        df.loc[len(df)] = {"ticker": t, "elegible": True, "upside": up, "prioridad": 1 - (puesto - 0.5) / 100, "motivo": ""}
+    return df
+
+
+def test_en_cartera_con_upside_7_y_puesto_12_se_queda_y_uno_nuevo_igual_no_entra(cfg):
+    df = _ranking(20, X=(0.07, 12))
+    sel, salen, _ = build.seleccionar(df, ["X"], cfg)
+    assert "X" in sel and len(sel) == 10 and not salen
+    sel, _, no_entran = build.seleccionar(df, [], cfg)
+    assert "X" not in sel and sel == [f"T{i:02d}" for i in range(1, 11)]
+    assert "X" not in no_entran                                   # con upside 7% ni siquiera es aprobado
+
+
+def test_salen_con_motivo_y_entran_por_prioridad(cfg):
+    df = _ranking(20, BAJO=(0.04, 2), LEJOS=(0.30, 17))
+    df.loc[len(df)] = {"ticker": "VIEJO", "elegible": False, "upside": float("nan"), "prioridad": float("nan"),
+                       "motivo": "estados de 2024-12 (21 meses)"}
+    sel, salen, no_entran = build.seleccionar(df, ["BAJO", "LEJOS", "VIEJO", "T03", "DESAPARECIDO"], cfg)
+    assert salen == {"BAJO": "upside mediana +4.0% < permanencia 5%",
+                     "DESAPARECIDO": "sin valuación en esta corrida",
+                     "LEJOS": "puesto 17 por prioridad > top 15 de permanencia",
+                     "VIEJO": "estados de 2024-12 (21 meses)"}
+    assert sel[:3] == ["T01", "T02", "T03"] and len(sel) == 10    # T03 se queda; los nuevos llenan por prioridad
+    assert no_entran["T11"].startswith("aprobado, puesto 11")
+
+
+def test_la_cartera_nunca_pasa_de_n_posiciones(cfg):
+    df = _ranking(30)
+    previas = [f"T{i:02d}" for i in range(5, 18)]                  # 13 posiciones que cumplen permanencia
+    for n in (1, 5, 10, 12):
+        cfg["cartera"]["n_posiciones"] = n
+        sel, _, _ = build.seleccionar(df, previas, cfg)
+        assert len(sel) == n
+    cfg["cartera"]["n_posiciones"] = 10
+
+
+def test_cambio_de_medio_punto_no_se_ejecuta(cfg_cartera):
+    cands = _cands(["AAPL", "MSFT", "KO", "XOM"], [1.0, 1.0, 1.0, 1.0])     # 20% objetivo → tope 10% cada uno
+    previos = pd.Series({"AAPL": 0.095, "MSFT": 0.085, "KO": 0.10})
+    w = build.construir(cands, cfg_cartera, SECTORES, previos=previos).set_index("ticker")
+    _chequear(w.reset_index(), cfg_cartera)
+    assert w.at["AAPL", "peso"] == pytest.approx(0.095)           # +0,5 pp: no se ejecuta, va a liquidez
+    assert "sin operación (banda)" in w.at["AAPL", "motivo"]
+    assert w.at["MSFT", "peso"] == pytest.approx(0.10)            # +1,5 pp: se ejecuta
+    assert w.at["XOM", "peso"] == pytest.approx(0.10)             # nuevo
+    sin_banda = build.construir(cands, cfg_cartera, SECTORES).set_index("ticker")
+    assert w.at[build.LIQUIDEZ, "peso"] == pytest.approx(sin_banda.at[build.LIQUIDEZ, "peso"] + 0.005)
+
+
+def test_la_banda_respeta_los_topes(cfg_cartera):
+    cands = _cands(["AAPL", "MSFT", "KO"], [1.0, 1.0, 1.0])
+    w = build.construir(cands, cfg_cartera, SECTORES, tope_activo=0.08,                    # etapa 6 endureció
+                        previos=pd.Series({"AAPL": 0.085})).set_index("ticker")
+    assert w.at["AAPL", "peso"] == pytest.approx(0.08)
+
+
+def test_cambios_y_rotacion():
+    ant = pd.DataFrame({"ticker": ["A", "B", "C", "GGAL", build.LIQUIDEZ], "bloque": ["cedear"] * 3 + ["local", "liquidez"],
+                        "peso": [0.40, 0.30, 0.10, 0.10, 0.10]})
+    hoy = pd.DataFrame({"ticker": ["A", "C", "D", "GGAL", build.LIQUIDEZ], "bloque": ["cedear"] * 3 + ["local", "liquidez"],
+                        "peso": [0.405, 0.20, 0.25, 0.10, 0.045]})
+    t = build.cambios(ant, hoy, 0.01).set_index("ticker")
+    assert t.tipo.to_dict() == {"A": "igual", "B": "sale", "C": "cambia", "D": "entra", "GGAL": "igual",
+                                build.LIQUIDEZ: "cambia"}
+    assert build.cambios(ant, ant, 0.0).tipo.eq("igual").all()      # banda 0: sin Δ no hay cambio
+    assert t.delta.abs().sum() / 2 == pytest.approx(0.355)          # (0,005 + 0,30 + 0,10 + 0,25 + 0,055) / 2

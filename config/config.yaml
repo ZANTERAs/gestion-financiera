@@ -25,11 +25,7 @@ ingesta:
     - ["YPFD.BA", "YPF", 10]       # 10 desde el split 10:1 de YPFD.BA (03/08/2026)
     - ["PAMP.BA", "PAM", 25]
 
-screening:
-  top_n_pronostico: 10       # aprobados de la etapa 3 (por prioridad) que pasan a 4a/4b y a la cartera
-
 valuacion:
-  upside_min: 0.10           # pasa sólo si upside (sobre composite_mediana) ≥ esto
   crecimiento: 0.08
   crecimiento_margen: 0.02   # g_usado = min(crecimiento, wacc_usado - margen): el FCF no crece más que el descuento
   estados_max_meses: 16      # estados contables más viejos que esto (vs as_of) → no pasa
@@ -80,6 +76,13 @@ score:
 cartera:
   tope_activo: 0.10
   tope_sector: 0.30
+  # Embudo con histéresis (etapa 3) contra la última corrida completa anterior (runs/<fecha>/weights.csv):
+  n_posiciones: 10           # CEDEARs en cartera, fijo
+  entrada_upside_min: 0.10   # nuevo: entra con upside (sobre composite_mediana) ≥ esto ("aprobado")...
+  top_n_entrada: 10          # ...y puesto ≤ esto por prioridad entre los que tienen ese upside
+  permanencia_upside_min: 0.05   # en cartera: se queda con upside ≥ esto...
+  top_n_permanencia: 15          # ...y puesto ≤ esto por prioridad entre los que tienen ese upside
+  banda_sin_operacion: 0.01  # |peso nuevo − anterior| < banda → queda el anterior; la diferencia va a liquidez
   bloque_local:
     peso_total: 0.20
     pesos: {GGAL: 0.35, PAMP: 0.30, TXAR: 0.20, LOMA: 0.15}

@@ -16,15 +16,15 @@ timing a una semana, construcción de cartera con topes y riesgo/backtest en R. 
 2 Screening ─ Heat Finder sobre todo el universo                 → heat_scores.parquet
    │
 3 Valuación ─ DCF / Graham / EV-EBITDA / DDM, mediana, upside ≥ 10%  → valuation.parquet
-   │          aprobados ordenados por prioridad → top 10 (run.json: top_pronostico)
+   │          selección con histéresis vs la corrida anterior → ≤ 10 (run.json: top_pronostico)
    ├─ 4a Pronóstico 20 ruedas (BiLSTM, reusa modelos < 4 semanas)  → forecast_20d.parquet
    ├─ 4b Timing ~1 semana (LSTM horario, sólo EE.UU.)             → timing.parquet
    │
 5 Cartera ─ S = 0,35·heat + 0,35·val + 0,30·pronóstico · topes 10% / 30% · bloque Panel Líder
-   │          → weights.csv (incluye LIQUIDEZ)
+   │          banda sin operación de 1 pp → weights.csv (incluye LIQUIDEZ)
 6 Riesgo (R) ─ vol, Sharpe, drawdown, VaR, correlaciones vs benchmark 20/80
    │          si excede el perfil → vuelve a 5 con topes × 0,8 (máx. 3)   → risk.json
-7 Reporte ─ report.pdf
+7 Reporte ─ cambios vs corrida anterior con atribución (cambios.csv) · report.pdf
 ```
 
 Cada etapa lee las salidas de las anteriores en `runs/<fecha>/` y es re-ejecutable por separado.
@@ -62,10 +62,35 @@ python -m pytest -q                 # tests (sin red)
 La corrida completa escribe en `runs/<fecha>/` y `--fast` en `runs/<fecha>-fast/`: un `--fast`
 nunca pisa una corrida completa. `run.json → modo` y el encabezado del reporte lo repiten.
 
-**Salidas** (`runs/<fecha>/` o `runs/<fecha>-fast/`, git-ignored): `run.json` (config, hash, commits de submodules,
-modo, exclusiones con etapa y motivo, liquidez, riesgo), `prices_usd.parquet`, `ccl.parquet`,
+**Salidas** (`runs/<fecha>/` o `runs/<fecha>-fast/`, git-ignored): `run.json` (config, hash, commits de submodules
+y del monorepo, corrida anterior, selección con histéresis, atribución, modo, exclusiones con etapa y motivo,
+liquidez, riesgo), `universe.csv` (copia del universo de la corrida), `prices_usd.parquet`, `ccl.parquet`,
 `fundamentals.parquet`, `heat_scores.parquet`, `valuation.parquet`, `forecast_20d.parquet`,
-`timing.parquet`, `weights.csv`, `risk.json`, `report.pdf`.
+`timing.parquet`, `weights.csv`, `risk.json`, `cambios.csv`, `report.pdf`.
+
+### Corrida semanal programada (Programador de tareas de Windows)
+
+`scripts\corrida_semanal.bat` corre la semanal completa (`python pipeline.py --fecha <hoy>`), deja el
+log en `runs\<fecha>\pipeline.log` (con líneas de inicio y fin y el código de salida) y devuelve el
+código del pipeline, que el Programador muestra como "Resultado de la última ejecución" (0 = OK).
+Antes de cada corrida hay que cargar el EMBI del día en `config.yaml` (`prima_pais.AR`).
+
+Registrarla (PowerShell, una vez; ajustar la ruta del repo y el horario):
+
+```powershell
+$accion = New-ScheduledTaskAction -Execute "C:\ruta\al\repo\scripts\corrida_semanal.bat"
+$cuando = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Saturday -At 10:00
+$ajustes = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 4)
+Register-ScheduledTask -TaskName "gestion-financiera semanal" -Action $accion -Trigger $cuando -Settings $ajustes
+```
+
+- **Sábado 10:00** usa el cierre del viernes; `-StartWhenAvailable` la corre al prender la PC si a
+  esa hora estaba apagada. El límite de 4 h cubre una semana con 3 reentrenamientos de 4a (~1,5 h).
+- La tarea corre con tu usuario y sólo con la sesión iniciada (lo que crea `Register-ScheduledTask`
+  por defecto), que es lo que necesita el `python` de la Microsoft Store. Si la tarea no encuentra
+  Python, definí la variable de entorno de usuario `GF_PYTHON` con la ruta completa (`where python`).
+- Probarla sin esperar: `Start-ScheduledTask -TaskName "gestion-financiera semanal"`; ver el
+  resultado con `Get-ScheduledTaskInfo -TaskName "gestion-financiera semanal"` y en el log.
 
 ## Reporte (etapa 7)
 
@@ -111,12 +136,22 @@ futuras de los títulos de `FUTURE_IMPROVEMENTS.md`: editar ahí, no en el códi
 ## Embudo
 
 1. **Etapa 2** calcula el heat score de todo el universo CEDEAR.
-2. **Etapa 3** valúa todo el universo y aprueba sólo si `upside ≥ 10%`, con el upside medido
-   contra la mediana de los modelos válidos. P(subvaluada) no es una vía para pasar.
+2. **Etapa 3** valúa todo el universo. Es **elegible** quien pasa todos los filtros salvo el de
+   upside (moneda de estados, antigüedad, ≥ 2 modelos) y **aprobado** (`pasa`) si además
+   `upside ≥ cartera.entrada_upside_min` (10%), con el upside medido contra la mediana de los
+   modelos válidos. P(subvaluada) no es una vía para pasar.
 3. Los aprobados se ordenan por **prioridad = 0,5 · heat/100 + 0,5 · componente de valuación**,
    con `componente de valuación = clip(upside, 0, 1) × P(subvaluada)` (escala absoluta; sin
-   Monte Carlo, P = 0,5 neutra y `p_imputada = True` en `valuation.parquet`). Sólo el **top `screening.top_n_pronostico` (10)** pasa a las etapas 4a/4b
-   y a la cartera; el resto queda en `run.json` con motivo.
+   Monte Carlo, P = 0,5 neutra y `p_imputada = True` en `valuation.parquet`).
+   **Selección con histéresis** (`cartera.*` en `config.yaml`) contra la última corrida completa
+   anterior (`runs/AAAA-MM-DD/weights.csv`, nunca una `-fast`; queda en `run.json: corrida_anterior`):
+   - primero **se quedan** las posiciones actuales con `upside ≥ permanencia_upside_min` (5%) y
+     puesto ≤ `top_n_permanencia` (15) por prioridad entre los elegibles con ese upside (o que
+     cumplen la regla de entrada);
+   - los lugares libres hasta `n_posiciones` (10) se llenan, por prioridad, con **nuevos** de
+     `upside ≥ entrada_upside_min` (10%) y puesto ≤ `top_n_entrada` (10) entre los que tienen ese upside.
+   La selección pasa a las etapas 4a/4b y a la cartera (`run.json: top_pronostico`); quién se queda,
+   entra y sale (con motivo) queda en `run.json: seleccion`. Sin corrida anterior es el top 10 de siempre.
 4. **Etapa 4a (pronóstico 20 ruedas, BiLSTM):** sobre el top 10, con el subyacente en USD.
    `IC` = promedio del walk-forward de 5 folds; `conf = min(1, IC / 0,30)` y `conf = 0` si
    `IC < 0,10`. Componente del score: `comp_pron = clip(P50_20d / 0,10, −1, 1) × conf`.
@@ -142,12 +177,25 @@ futuras de los títulos de `FUTURE_IMPROVEMENTS.md`: editar ahí, no en el códi
    con topes duros de 10% por activo y 30% por sector (incluido el bloque Panel Líder). Lo que los
    topes no dejan asignar queda en la fila `LIQUIDEZ` de `weights.csv`, sin redistribuir.
    Los CEDEARs con upside > 100% y peso > 0 llevan `alerta: revisar manualmente` (no se excluyen).
+   **Banda sin operación:** si `|peso nuevo − peso anterior| < cartera.banda_sin_operacion` (1 pp)
+   queda el peso anterior (`motivo: sin operación (banda)`) y la diferencia va a liquidez; los topes
+   de activo y sector siguen siendo duros sobre el resultado.
 6. **Etapa 6 (R):** métricas de riesgo de 3 años en USD contra un **benchmark compuesto**
    `peso_total_local · MERVAL + (1 − peso_total_local) · SPY` (hoy 20/80), rebalanceado mensual
    igual que la cartera; el MERVAL solo queda como serie informativa. La liquidez rinde la tasa
    libre de riesgo (`riesgo.rf_anual`, 4,5%), la misma que usa el Sharpe, y queda fuera de la
    matriz de correlación. Si la cartera excede el perfil de riesgo, se rearma con topes × 0,8
    (sólo el bloque CEDEAR) hasta 3 veces.
+
+7. **Etapa 7:** `cambios.csv` y la sección **Cambios respecto de la corrida anterior** del reporte
+   (después del resumen): entradas, salidas con motivo, cambios de peso ≥ banda y **rotación** de
+   la semana (`Σ |Δ peso| / 2`, con liquidez y Panel Líder). **Atribución por causa** sólo si cambió
+   el hash de config o el commit de algún submodule: se rearman las etapas 3 y 5 con los datos de
+   hoy y cada factor en su versión anterior o nueva, y el Δ de cada peso se reparte con Shapley;
+   **mercado** es el resto. Separables: valores de config de `valuacion`, `cartera` y `score`
+   presentes en ambas corridas, el universo (desde que la etapa 0 guarda `universe.csv` en la
+   corrida) y el submodule de valuación. Claves nuevas o borradas, otros submodules y código del
+   monorepo se listan como no separables y su efecto queda en mercado. Sin cambios: todo es mercado.
 
 ## Cómo leer el backtest (etapa 6)
 

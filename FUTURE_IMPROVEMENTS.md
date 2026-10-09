@@ -51,3 +51,20 @@ Hoy el DDM suma lo pagado en una ventana fija de 365 días antes del último pre
 últimos N pagos según la frecuencia detectada en el historial (4 si es trimestral, 2 si es
 semestral, 1 si es anual). Resuelve MU (una fecha ex corrida deja 3 pagos trimestrales en la
 ventana) y MBG (anclar la ventana en la última fecha ex duplica el pago anual).
+
+## DDM sólo con payout ratio ≥ 30%
+
+Un dividendo chico respecto de las ganancias no es la forma en que la empresa devuelve valor, y
+el DDM sale muy por debajo del precio y baja la mediana de los modelos (KGC: DDM 1,41 contra un
+precio de 23,74). Regla propuesta: el DDM aplica sólo si el payout ratio (dividendos / ganancias,
+`info["payoutRatio"]` de Yahoo o dividendo trailing / EPS) es ≥ 30%; si no, N/A con motivo
+"payout bajo". Complementa la regla de recurrencia (pagos en 2 de los últimos 3 años).
+
+## Costos de transacción y costo de la rotación
+
+Agregar a `config.yaml` el costo por operación (comisión del broker + derechos de mercado + spread
+bid/ask estimado, en % del monto operado, con un spread distinto para CEDEARs líquidos e
+ilíquidos) y mostrar en la sección de cambios del reporte el costo estimado de la rotación de la
+semana (`rotación × 2 × costo por operación`, porque cada punto de rotación es una compra y una
+venta). Sirve para calibrar la banda sin operación: un cambio de peso sólo vale la pena si la
+mejora esperada supera su costo.
