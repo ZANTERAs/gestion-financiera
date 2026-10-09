@@ -4,49 +4,38 @@
 > prompt original (rol, objetivo, contratos, reglas, criterios de aceptación). Los pasos 1-6 del
 > "Orden de trabajo" están cerrados y los criterios de aceptación se cumplen. **Lo siguiente está en §0.**
 
-Última actualización: 2026-10-07.
+Última actualización: 2026-10-09.
 
 ---
 
-## 0. Próxima sesión: dónde quedamos (2026-10-07, segunda sesión)
+## 0. Próxima sesión: dónde quedamos (2026-10-09)
 
-1. **Financieras por industria — HECHO** (main 00aa002, pusheado). `INDUSTRIAS_FINANCIERAS` en
-   `adapters/valuation.py` = prefijos `Banks - `, `Insurance - `, `Capital Markets`. Afecta hoy a JPM, BA.C, C, WFC
-   (Banks - Diversified), ITUB3, BBAS3 (Banks - Regional; GGAL local no se valúa), GS, SCHW (Capital Markets);
-   ningún asegurador en el universo. Fuera: Credit Services (V, MA, PYPL, **AXP**), COIN, Asset Management (**BX**),
-   Insurance Brokers. `fundamentals.parquet` tiene `industria`; `sectores(run_dir, "industria")` la lee en etapa 3.
-   Tests parametrizados V/MA conservan DCF, BBAS3/JPM no (+ GS, seguros, COIN, BX).
-2. **DDM trailing — PR #2 actualizado, NO mergear hasta que el usuario lo revise.**
-   https://github.com/ZANTERAs/cedear-fundamental-analysis/pull/2 (rama `fix/ddm-dividendo-trailing`, 3 commits).
-   `trailing_dividend(dividends, as_of)` suma `Ticker.dividends` en (as_of − 365 d, as_of]: por ADR y en la moneda
-   del precio por construcción (reemplaza `trailingAnnualDividendRate`, que venía por acción ordinaria en BP/SHEL/BHP,
-   en moneda de estados en 9 ADRs, medio año en HD/NVDA). Verificación: mediana (pagado/precio)/yield forward = 0,99
-   en 106 pagadores. Limitación: faltan pagos en el historial de Yahoo de ACN, TTE, KGC, PAAS, AZN y MU queda en el
-   borde de la ventana → DDM bajo; anclar en la última fecha ex rompe MBG (lo duplica), por eso no se ancla.
-   Efecto vs main: DDM cambia en 82, upside en 40; entran VALE3 (−10,5% → +14,9%) y BBAS3 (−12,3% → +11,4%).
-   - Etapa 1 ya cachea dividendos (`cache/dividendos/<T>.parquet`, `actions=True` en el mismo `yf.download`;
-     `data.cargar_dividendos`) — en main.
-   - **Integración lista en ramas LOCALES (no pusheadas):** `vendor/valuation` rama `pipeline-api-ddm` (eb25302 =
-     pipeline-api + PR #2; `valuate(..., dividends, as_of)`; corrige `analyze()` que pasaba args corridos a
-     `valuate()` sin `financials`). Monorepo rama `ddm-trailing` (adapter pasa `cargar_dividendos` y `as_of`;
-     submodule → eb25302; 93 tests).
-   - **Al aprobar el PR:** merge PR #2 a main (GitHub) → en vendor/valuation: `git checkout pipeline-api && git merge
-     pipeline-api-ddm` (o rehacer el merge de main) → push pipeline-api → en el monorepo `git merge ddm-trailing`,
-     verificar que el puntero del submodule apunte a un commit pusheado → pytest → push.
-   - Script antes/después: scratchpad de la sesión `equiv_ddm.py` + `comparar.py` + `pr_body.py`.
-3. **Primera corrida semanal completa** (`python pipeline.py`, sin --fast) después de aprobar el PR. **El usuario
-   carga el EMBI del día en `config.yaml` (prima_pais.AR valor/fecha) antes de correr.** Pasarle el resumen ejecutivo
-   y el tiempo de corrida. Ojo: límite de 2 h del tool de fondo; 4a escalona reentrenos (máx. 3). Ya existe
-   `runs/2026-10-07-fast/` (sólo etapa 1, para poblar la caché de dividendos).
-4. **Después de esa corrida:** sección "Cambios respecto de la corrida anterior" en el reporte (entradas, salidas,
+1. **PR #2 (DDM trailing 12m) mergeado** a main de cedear-fundamental-analysis (b5cf631) con los ajustes del
+   usuario: comentario `# Limitation:`, README con dividendos extraordinarios tratados como recurrentes,
+   `valuate()` siempre con argumentos nombrados (CLI y adaptador) + test del CLI de punta a punta que verifica
+   el WACC. vendor/valuation `pipeline-api` = ed940b5 (pusheado). Monorepo main 77b850c → dc0587f.
+   Financieras: regla por industria + `valuacion.financieras_extra` en config (AXP: "holding bancario
+   financiado con depósitos"). Test: misma caché con `--fecha 2026-10-03` da el mismo DDM corrida hoy o en
+   un mes (as_of = último precio). FUTURE_IMPROVEMENTS: dividendo por últimos N pagos según frecuencia.
+   Tests: 95 passed (monorepo), 8 (valuación).
+2. **Corrida semanal completa 2026-10-09 hecha** (`runs/2026-10-09/`, 32 min 27 s: 4a 25 min entrenando VIST
+   y EQNR, 4b 6 min). Prima AR 0,0588 (EMBI 2026-10-08 vía Rava Bursátil; fuente nueva en README).
+   Cartera: ADBE/GLOB/MBG 10%, BP 8,35%, SUZB3 7,28%, ACN 6,80%, VIST 6,11%, TTE 5,94%, EQNR 5,72%,
+   KGC 5,63%; Panel Líder 20%; liquidez 4,18%; vol 18,2%, dd −23,4%, dentro del perfil.
+   vs 03/10: salen SHEL (precios: heat 74→62) y CAAP (DDM nuevo: un único pago de USD 0,908 el 2026-08-31
+   da DDM 7,47 y baja la mediana 35,65 → 29,84; ¿dividendo extraordinario?); entran VIST (precios, ocupa el
+   lugar de SHEL) y EQNR (DDM: hereda el lugar de CAAP). Prima AR y financieras: sin entradas/salidas
+   (financieras: PYPL pasa la etapa 3 pero queda fuera del top 10). Atribución por contrafácticos de
+   etapas 3 y 5 sobre la caché de hoy + Shapley de los 3 factores: scratchpad de la sesión `atribucion.py`.
+3. BK sigue fallando en Yahoo (404, "possibly delisted") desde el 03/10: revisar el ticker en universe.csv.
+4. **Siguiente:** sección "Cambios respecto de la corrida anterior" en el reporte (entradas, salidas,
    cambios de peso vs weights.csv de la corrida completa previa en runs/); `.bat`/`.ps1` para el Programador de
    tareas que corra la semanal completa con log en `runs/<fecha>/` + instrucciones (lo registra el usuario);
    renombrar este archivo a `CLAUDE.md` del monorepo.
 5. **Más adelante, en este orden:** PRs `pipeline-api` → main en los 5 repos; revisión del monorepo para hacerlo
    público (rutas personales, datos privados en config); walk-forward de punta a punta.
 
-Última corrida completa: `runs/2026-10-03/` (cartera ADBE/GLOB/MBG 10%, BP 8,5%, ACN 7,5%, SUZB3, SHEL, TTE, CAAP,
-KGC; Panel Líder 20%; liquidez 3,35%; vol 18,0%, dd −22,9%, dentro del perfil moderado). Tests: 92 passed en main, 93 en `ddm-trailing`.
+Última corrida completa: `runs/2026-10-09/` (ver punto 2). Anterior: `runs/2026-10-03/`. Tests: 95 passed (main).
 
 ---
 
@@ -61,7 +50,7 @@ KGC; Panel Líder 20%; liquidez 3,35%; vol 18,0%, dd −22,9%, dentro del perfil
 | 5. Etapas 4a y 4b con caché de modelos | ✅ (corrida real 2026-10-03) |
 | 6. Reporte, CLI completa, README | ✅ report.pdf + README completo |
 
-Tests: `python -m pytest -q` → **92 passed** (main) (sin red: el socket está bloqueado en `tests/conftest.py`).
+Tests: `python -m pytest -q` → **95 passed** (main) (sin red: el socket está bloqueado en `tests/conftest.py`).
 
 Corrida real: `python pipeline.py --from 1 --fast` hace etapas 1-3 (las demás se saltean con warning
 "todavía no implementada"). Etapa 1: ~34 s sin caché, ~2 s con caché. Etapas 2+3: ~3 s.
