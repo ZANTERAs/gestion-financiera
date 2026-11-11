@@ -25,10 +25,14 @@ ahora es la corrida **con histéresis** (la oficial sin histéresis pasó a `run
   2 núcleos P) o temperatura.
 - Cartera: ADBE/GLOB/MBG 10% (tope; alerta upside > 100%), BP 9,57%, SHEL 7,31%, VIST 6,94%, SUZB3 6,27%, TTE 6,18%,
   KGC 5,46%, CAAP 4,66%; Panel Líder 20%; liquidez 3,6%; Energy en el tope de 30%. Entrada escalonada: BP, SHEL, TTE,
-  CAAP. Vol 14,7%, dd −9,5% **salen de 84 ruedas, no de 3 años**: Yahoo devuelve `^MERV` sólo del 2026-07-17 al
-  2026-10-16 (la descarga pisó la caché completa) y `risk_r.preparar_precios` hace `dropna()`. Con 3 años, ~18,7%/−23,2%
-  (cálculo aproximado en Python, que reproduce el de R en la ventana corta) → dentro del perfil, weights.csv no cambia;
-  risk.json y report.pdf están mal.
+  CAAP. La primera pasada dio vol 14,7%, dd −9,5% sobre **84 ruedas, no 3 años**: Yahoo devuelve `^MERV` sólo del
+  2026-07-17 al 2026-10-16 (la descarga pisó la caché completa) y `risk_r.preparar_precios` hace `dropna()`.
+  **Arreglado (3caad03):** la ingesta no pisa la caché con una descarga de menos de la mitad de filas; la etapa 6 corta
+  con error si una serie recorta la ventana y avisa si alguna no tiene datos en la última semana. Tests: 113 passed.
+  `^MERV` reconstruido en la caché desde `runs/2026-10-09/` (MERVAL USD × CCL; coincide con Yahoo en 60 ruedas, dif. máx
+  9e-8) + las 64 de Yahoo → 2011-10-11 a 2026-10-16 (desde el 16/10, plano). Re-corridas etapa 1 (desde caché) y 6-7:
+  weights.csv y cambios.csv idénticos; ventana 774 ruedas; cartera +10,8%/año, vol 18,7%, dd −23,4%, Sharpe 0,41;
+  benchmark +25,9%/año, dd −21,5%; MERVAL +33,8%/año, vol 47,3%, dd −54,1%.
 - 4a: GLOB reentrenado IC 0,117 → 0,059 (< 0,10 → conf 0); VIST y SHEL también < 0,10. 7/10 con conf > 0.
 - vs 09/10: entra VIST (prima AR + código de valuación, mitad y mitad), sale ACN (código de valuación = PR #3), BP +1,0 pp
   y SUZB3 −1,2 pp (mercado); rotación 8,9%. Los 2 WARNING de prima AR 0,0588 del log salen de la atribución (reproduce la
@@ -64,11 +68,10 @@ con comillas en `corrida_semanal.bat`. Tests: 110 passed.
    6,45 → 7,46; BP, KGC, ACN, TTE y SHEL quedan por la banda; rotación 1,42%; vol 17,7%, dd −22,8%). La oficial
    sin histéresis está en `runs/2026-10-09-oficial/`.
 4. **Siguiente:** confirmar si la tarea semanal está registrada en el Programador de tareas (el 11/11 no encontré
-   ninguna con nombre corrida/gestion/semanal/pipeline); **MERVAL** (indices-api descartado por el usuario): reconstruir
-   `^MERV` en ARS desde `runs/2026-10-09/` (MERVAL USD × CCL) + las 64 ruedas de Yahoo, protección en etapa 1 (no pisar
-   la caché con una descarga mucho más corta) y en etapa 6 (error si la ventana queda mucho más corta que
-   `anios_backtest`), re-correr 6-7 del 11/11; 4b: probar `powercfg /powerthrottling disable` para python y comparar;
-   próxima corrida semanal (cargar EMBI antes). Mejoras pendientes en FUTURE_IMPROVEMENTS.
+   ninguna con nombre corrida/gestion/semanal/pipeline); **MERVAL:** si Yahoo sigue dando pocos meses, la caché se
+   conserva pero queda plana desde el 16/10 (warning en etapa 6) → falta una fuente para las ruedas nuevas (descartadas:
+   indices-api, por decisión del usuario; PyOBD/BYMA Open Data, que no tiene el S&P MERVAL y da ~2 años de historia);
+   4b: probar `powercfg /powerthrottling disable` para python y comparar; próxima corrida semanal (cargar EMBI antes). Mejoras pendientes en FUTURE_IMPROVEMENTS.
 5. **Más adelante, en este orden:** PRs `pipeline-api` → main en los 5 repos; revisión del monorepo para hacerlo
    público (rutas personales, datos privados en config); walk-forward de punta a punta.
 
