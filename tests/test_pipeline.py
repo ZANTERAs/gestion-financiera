@@ -1,6 +1,7 @@
 """Tests de las etapas 0-1 y de la resolución de etapas del CLI."""
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import pandas as pd
@@ -51,6 +52,19 @@ def test_etapa_1_es_idempotente(cfg, fake_yf):
     pd.testing.assert_frame_equal(primera, pd.read_parquet(run_dir / "prices_usd.parquet"))
     # la 2ª corrida sólo reintenta lo que falló (ROTO), el resto sale de caché
     assert all("ROTO" in str(c) for c in fake_yf.llamadas[n:])
+
+
+def test_reejecucion_parcial_no_pisa_el_registro(cfg):
+    """Rehacer el reporte con otra config no reescribe lo que armó weights.csv; rearmar los pesos sí."""
+    run_dir = cfg.ruta("runs") / "2026-10-09"
+    pipeline.etapa_0(cfg, run_dir)
+    nueva = dataclasses.replace(cfg, raw={**cfg.raw, "cartera": {**cfg["cartera"], "tope_activo": 0.08}})
+    pipeline.etapa_0(nueva, run_dir, ["7"])                                   # --only 7
+    run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert run["config_hash"] == cfg.hash and [r["config_hash"] for r in run["reejecuciones"]] == [nueva.hash]
+    assert pipeline.config_de_corrida(nueva, run_dir)["cartera"]["tope_activo"] == cfg["cartera"]["tope_activo"]
+    pipeline.etapa_0(nueva, run_dir, ["5", "6", "7"])                         # --from 5
+    assert json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["config_hash"] == nueva.hash
 
 
 @pytest.mark.parametrize("only,desde,fast,esperado", [

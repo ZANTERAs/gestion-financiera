@@ -28,6 +28,7 @@ from core import schemas
 log = logging.getLogger(__name__)
 
 COLS_OHLCV = ["Open", "High", "Low", "Close", "Volume"]
+PAUSA_REINTENTO = 10   # segundos antes del único reintento de lo que falló (los rate limits de Yahoo son pasajeros)
 
 
 # ── utilidades de caché ───────────────────────────────────────────────────────
@@ -80,8 +81,9 @@ def _por_ticker(
     ttl_horas: float,
     bajar: Callable[[str], Any],
     hilos: int,
+    reintento: bool = True,
 ) -> dict[str, str]:
-    """Descarga en paralelo lo que no esté fresco en caché.
+    """Descarga en paralelo lo que no esté fresco en caché; lo que falla se reintenta una vez, de a uno.
 
     Returns:
         dict ticker → motivo de fallo (vacío si todo salió bien).
@@ -99,6 +101,10 @@ def _por_ticker(
 
     with ThreadPoolExecutor(max_workers=hilos) as pool:
         list(pool.map(tarea, pendientes))
+    if fallos and reintento:
+        log.info("reintentando %d en %d s, de a uno", len(fallos), PAUSA_REINTENTO)
+        time.sleep(PAUSA_REINTENTO)
+        return _por_ticker(list(fallos), ruta_de, ttl_horas, bajar, 1, reintento=False)
     return fallos
 
 
@@ -106,9 +112,10 @@ def _por_ticker(
 
 def _descargar_ohlcv(
     tickers: list[str], ruta_de: Callable[[str], Path], ttl_horas: float,
-    ruta_div: Callable[[str], Path] | None = None, **kw: Any
+    ruta_div: Callable[[str], Path] | None = None, reintento: bool = True, **kw: Any
 ) -> dict[str, str]:
-    """Baja OHLCV en un solo `yf.download`; con `ruta_div` también guarda los dividendos pagados."""
+    """Baja OHLCV en un solo `yf.download`; con `ruta_div` también guarda los dividendos pagados.
+    Lo que falla se reintenta una vez, en otro `yf.download`."""
     pendientes = [t for t in tickers
                   if not _fresco(ruta_de(t), ttl_horas) or (ruta_div is not None and not ruta_div(t).exists())]
     log.info("%d/%d en caché, descargando %d", len(tickers) - len(pendientes), len(tickers), len(pendientes))
@@ -130,6 +137,10 @@ def _descargar_ohlcv(
         except Exception as e:
             fallos[t] = f"{type(e).__name__}: {e}"
             log.warning("fallo %s: %s", t, fallos[t])
+    if fallos and reintento:
+        log.info("reintentando %d en %d s", len(fallos), PAUSA_REINTENTO)
+        time.sleep(PAUSA_REINTENTO)
+        return _descargar_ohlcv(list(fallos), ruta_de, ttl_horas, ruta_div, reintento=False, **kw)
     return fallos
 
 

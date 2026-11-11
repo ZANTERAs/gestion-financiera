@@ -126,8 +126,11 @@ def _valuacion_anterior(commit: str, tmp: Path) -> types.ModuleType | None:
 
 
 def _escenario(nuevos: frozenset, factores: dict, cfg: Config, run_dir: Path, prev_dir: Path, d: Path,
-               topes: tuple[float, float], fa_viejo) -> pd.Series:
-    """Pesos con los datos de hoy, los factores de `nuevos` en su versión actual y el resto en la anterior."""
+               vueltas: int, fa_viejo) -> pd.Series:
+    """Pesos con los datos de hoy, los factores de `nuevos` en su versión actual y el resto en la anterior.
+
+    Los topes son los de la config del escenario, endurecidos `vueltas` veces como en la etapa 6 de hoy.
+    """
     import pipeline
     from portfolio import build
 
@@ -145,9 +148,10 @@ def _escenario(nuevos: frozenset, factores: dict, cfg: Config, run_dir: Path, pr
     for f in ("heat_scores.parquet", "fundamentals.parquet", "timing.parquet"):
         if (run_dir / f).exists():
             shutil.copy(run_dir / f, d / f)
-    # pronóstico de hoy; los que hoy no se pronosticaron usan el de la corrida anterior
-    fc = [pd.read_parquet(x / "forecast_20d.parquet") for x in (run_dir, prev_dir) if (x / "forecast_20d.parquet").exists()]
-    if fc:
+    # pronóstico de hoy; los que hoy no se pronosticaron usan el de la corrida anterior.
+    # Sin pronóstico hoy (--fast) no se copia ninguno: la cartera de hoy se armó sin 4a.
+    if (run_dir / "forecast_20d.parquet").exists():
+        fc = [pd.read_parquet(x / "forecast_20d.parquet") for x in (run_dir, prev_dir) if (x / "forecast_20d.parquet").exists()]
         pd.concat(fc).drop_duplicates("ticker").to_parquet(d / "forecast_20d.parquet")
     (d / "run.json").write_text(json.dumps({"excluidos": {}, "corrida_anterior": str(prev_dir)}), encoding="utf-8")
 
@@ -159,8 +163,11 @@ def _escenario(nuevos: frozenset, factores: dict, cfg: Config, run_dir: Path, pr
     finally:
         if actual is not None:
             sys.modules[MODULO] = actual
-    pesos = build.construir(pipeline.candidatos(d, cfg_e), cfg_e, pipeline.sectores(d), *topes,
-                            previos=pipeline.previos_cedear(d))
+    # ponytail: misma cantidad de vueltas de endurecimiento que hoy; con la config anterior la etapa 6 podría
+    # haber cortado en otra vuelta (rearmar el loop con R por escenario si eso llega a pesar).
+    k, c = cfg_e["riesgo"]["factor_endurecer"] ** vueltas, cfg_e["cartera"]
+    pesos = build.construir(pipeline.candidatos(d, cfg_e), cfg_e, pipeline.sectores(d), c["tope_activo"] * k,
+                            c["tope_sector"] * k, previos=pipeline.previos_cedear(d))
     return pesos.set_index("ticker").peso
 
 
@@ -195,8 +202,7 @@ def calcular(run_dir: Path, cfg: Config) -> pd.DataFrame | None:
 
     aportes = {}
     if factores:
-        ult = json.loads((run_dir / "risk.json").read_text(encoding="utf-8"))["iteraciones"][-1]
-        topes = (ult["tope_activo"], ult["tope_sector"])
+        vueltas = json.loads((run_dir / "risk.json").read_text(encoding="utf-8"))["iteraciones"][-1]["vuelta"]
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             fa_viejo = _valuacion_anterior(factores[CODIGO], tmp) if CODIGO in factores else None
@@ -204,7 +210,7 @@ def calcular(run_dir: Path, cfg: Config) -> pd.DataFrame | None:
 
             def valor(S: frozenset) -> pd.Series:
                 if S not in memo:
-                    w = _escenario(S, factores, cfg, run_dir, prev_dir, tmp / f"e{len(memo)}", topes, fa_viejo)
+                    w = _escenario(S, factores, cfg, run_dir, prev_dir, tmp / f"e{len(memo)}", vueltas, fa_viejo)
                     memo[S] = w.reindex(t.ticker).fillna(0.0).set_axis(t.index)
                 return memo[S]
 

@@ -1,6 +1,7 @@
 """Cambios contra la corrida anterior y atribución por causa (etapa 7)."""
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import pandas as pd
@@ -9,6 +10,7 @@ import pytest
 import pipeline
 from portfolio import build
 from report import atribucion
+from tests.test_adapters import cache_sintetico  # noqa: F401  (fixture)
 
 CONFIG = {"valuacion": {"prima_pais": {"AR": {"valor": 0.065, "fecha": "2026-10-02"}}, "anios": 10},
           "cartera": {"tope_activo": 0.10}, "ingesta": {"hilos": 8}}
@@ -65,3 +67,31 @@ def test_sin_cambios_de_config_todo_es_mercado(cfg, tmp_path):
     assert (t.mercado == t.delta).all() and t.at["B", "causa"] == "mercado"
     assert json.loads((hoy / "run.json").read_text(encoding="utf-8"))["atribucion"]["factores"] == []
     assert atribucion.calcular(prev, cfg) is None                                   # primera corrida
+
+
+def test_cambio_de_tope_se_atribuye_al_factor_en_una_corrida_fast(cfg, cache_sintetico):  # noqa: F811
+    """tope_activo 0,10 → 0,08 entre corridas: el escenario «todo nuevo» reproduce la cartera (control) y
+    el −2 pp de AAPL va al factor, no a mercado. Hoy es --fast y la anterior tiene pronóstico con mucho
+    peso: si los escenarios lo usaran, AAPL quedaría con S < 0 y peso 0."""
+    cfg["score"].update(peso_heat=0.1, peso_val=0.1, peso_pronostico=0.8)
+
+    def correr(c, run_dir):
+        pipeline.etapa_0(c, run_dir)
+        pipeline.etapa_2(c, run_dir)
+        pipeline.fundamentals(c, ["AAPL", "BAS.DE", "ROTO"]).to_parquet(run_dir / "fundamentals.parquet")
+        pipeline.etapa_3(c, run_dir)
+        pipeline.etapa_5(c, run_dir, fast=True)
+        it = {"vuelta": 0, "tope_activo": c["cartera"]["tope_activo"], "tope_sector": c["cartera"]["tope_sector"]}
+        (run_dir / "risk.json").write_text(json.dumps({"iteraciones": [it]}), encoding="utf-8")
+
+    prev, hoy = cfg.ruta("runs") / "2026-10-03", cfg.ruta("runs") / "2026-10-09-fast"
+    correr(cfg, prev)
+    pd.DataFrame({"ticker": ["AAPL"], "p50": [-0.5], "conf": [1.0], "ic": [0.5]}).to_parquet(prev / "forecast_20d.parquet")
+    nueva = dataclasses.replace(cfg, raw={**cfg.raw, "cartera": {**cfg["cartera"], "tope_activo": 0.08}})
+    correr(nueva, hoy)
+
+    t = atribucion.calcular(hoy, nueva).set_index("ticker")
+    at = json.loads((hoy / "run.json").read_text(encoding="utf-8"))["atribucion"]
+    assert at["factores"] == ["cartera.tope_activo"] and at["control"]
+    assert t.at["AAPL", "delta"] == pytest.approx(-0.02)
+    assert t.at["AAPL", "cartera.tope_activo"] == pytest.approx(-0.02) and t.at["AAPL", "mercado"] == pytest.approx(0)

@@ -133,6 +133,15 @@ def test_cache_vencida_se_vuelve_a_descargar(tmp_path, fake_yf):
     assert len(fake_yf.llamadas) == n + 1
 
 
+def test_falla_pasajera_se_reintenta_una_vez(tmp_path, fake_yf):
+    """Un rate limit pasajero no excluye al ticker (si es una posición, la vendería); uno permanente sí."""
+    fake_yf.pasajeros = {"AAPL"}
+    assert list(data.descargar_diario(["AAPL", "ROTO"], tmp_path, anios=1, ttl_horas=12)) == ["ROTO"]
+    fake_yf.pasajeros = {"AAPL"}
+    assert list(data.descargar_info(["AAPL", "ROTO"], tmp_path, ttl_horas=24, hilos=2)) == ["ROTO"]
+    assert fake_yf.llamadas.count(("info", "ROTO")) == 2                     # un solo reintento
+
+
 def test_ohlcv_horario_queda_sin_timezone():
     df = ohlcv_sintetico(n=10, freq="h")
     df.index = df.index.tz_localize("America/New_York")

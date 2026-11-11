@@ -8,11 +8,22 @@
 > Preguntar antes de cambiar la lógica de los modelos. Los PRs de los repos de vendor/ no se
 > mergean hasta que el usuario los revise. Cuenta de GitHub: ZANTERAs.
 
-Última actualización: 2026-10-09.
+Última actualización: 2026-11-11.
 
 ---
 
 ## 0. Próxima sesión: dónde quedamos (2026-10-09, segunda tanda)
+
+**2026-11-11 — auditoría (ponytail-audit) y arreglos 1-4:** (a) run.json conserva config, hash, commits,
+universo y corrida anterior salvo que la llamada corra la etapa 5 o 6 (las que arman weights.csv); otra
+(ej. `--only 7`) avisa y la suma a `reejecuciones`; la etapa 7 usa la config registrada (`config_de_corrida`).
+(b) Atribución: en `--fast` no copia el pronóstico de la corrida anterior; los topes de cada escenario son los
+de su config × factor^vueltas (antes eran los de hoy para todos y un cambio de `tope_activo`/`tope_sector`
+caía entero en "mercado"). (c) Descargas: un reintento de lo que falla (`data.PAUSA_REINTENTO` = 10 s).
+Verificado: `--only 7` sobre una copia de `2026-10-09-sin-histeresis` reproduce su cambios.csv exacto.
+Tests: 109 passed. Hallazgos no pedidos: rama "etapa no implementada" muerta en `main`, `_en_usd` (4a)
+duplica `fx.a_usd` y rellena hacia atrás, `call %GF_PYTHON%` sin comillas en `corrida_semanal.bat`.
+Nada de esto cambió: PR #3, la corrida semanal (no hubo desde el 09/10) y la pregunta de la referencia.
 
 1. **Hecho y pusheado (main):** BK → subyacente BNY (cambio de ticker en NYSE 21/05/2026; CEDEAR sigue `BK`
    según la última tabla disponible, no confirmado en el listado oficial de BYMA); limitaciones del reporte leídas

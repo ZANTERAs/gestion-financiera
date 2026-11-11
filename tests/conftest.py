@@ -44,7 +44,8 @@ class FakeTicker:
     @property
     def info(self) -> dict:
         self.yf.llamadas.append(("info", self.t))
-        if self.t in self.yf.rotos:
+        if self.t in self.yf.rotos or self.t in self.yf.pasajeros:
+            self.yf.pasajeros.discard(self.t)
             raise ConnectionError("rate limited")
         return {"currency": self.yf.monedas.get(self.t, "USD"), "shortName": self.t}
 
@@ -67,11 +68,13 @@ class FakeYF:
     def __init__(self, precios: dict[str, pd.DataFrame], monedas: dict[str, str] | None = None,
                  rotos: set[str] | None = None):
         self.precios, self.monedas, self.rotos = precios, monedas or {}, rotos or set()
+        self.pasajeros: set[str] = set()   # fallan sólo la primera vez que se piden (rate limit pasajero)
         self.llamadas: list[tuple] = []
 
     def download(self, tickers, group_by="ticker", **kw):
         self.llamadas.append(("download", tuple(tickers)))
-        partes = {t: self.precios[t] for t in tickers if t in self.precios and t not in self.rotos}
+        partes = {t: self.precios[t] for t in tickers if t in self.precios and t not in self.rotos | self.pasajeros}
+        self.pasajeros -= set(tickers)
         if not partes:
             return pd.DataFrame()
         return pd.concat(partes, axis=1)
@@ -118,4 +121,5 @@ def fake_yf(monkeypatch) -> FakeYF:
     precios["EURUSD=X"]["Volume"] = 0.0
     fake = FakeYF(precios, monedas={"BAS.DE": "EUR", "GGAL.BA": "ARS"}, rotos={"ROTO"})
     monkeypatch.setattr(data, "yf", fake)
+    monkeypatch.setattr(data, "PAUSA_REINTENTO", 0)
     return fake

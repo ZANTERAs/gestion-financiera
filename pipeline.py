@@ -9,6 +9,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import logging
 import re
@@ -98,16 +99,36 @@ def previos_cedear(run_dir: Path) -> pd.Series | None:
     return w.set_index("ticker").peso
 
 
-def etapa_0(cfg: Config, run_dir: Path) -> None:
-    """Config: registra config, hash, commits, universo y corrida anterior en run.json."""
+def etapa_0(cfg: Config, run_dir: Path, etapas: list[str] = ETAPAS) -> None:
+    """Config: registra en run.json la config, su hash, los commits, el universo y la corrida anterior.
+
+    Ese registro describe a weights.csv: lo escribe sólo una llamada que corre la etapa 5 o la 6 (las que
+    arman weights.csv), o la primera de la carpeta. Cualquier otra (ej. --only 7 para rehacer un reporte)
+    lo conserva; si la config o el código cambiaron, avisa y suma la llamada a `reejecuciones`.
+    """
     run_dir.mkdir(parents=True, exist_ok=True)
-    cfg.universo.to_csv(run_dir / "universe.csv", index=False)   # la atribución lo usa la semana siguiente
-    prev = corrida_anterior(run_dir, cfg)
-    actualizar_run(
-        run_dir, fecha=run_dir.name, config=cfg.raw, config_hash=cfg.hash,
-        submodules=commits_submodules(config_mod.RAIZ), commit=commit_monorepo(config_mod.RAIZ),
-        corrida_anterior=str(prev) if prev else None,
-    )
+    ruta = run_dir / "run.json"
+    run = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+    actual = {"config_hash": cfg.hash, "submodules": commits_submodules(config_mod.RAIZ),
+              "commit": commit_monorepo(config_mod.RAIZ)}
+    if {"5", "6"} & set(etapas) or "config_hash" not in run:
+        cfg.universo.to_csv(run_dir / "universe.csv", index=False)   # la atribución lo usa la semana siguiente
+        prev = corrida_anterior(run_dir, cfg)
+        actualizar_run(run_dir, fecha=run_dir.name, config=cfg.raw, **actual,
+                       corrida_anterior=str(prev) if prev else None)
+    elif any(run.get(k) != v for k, v in actual.items()):
+        log.warning("config o código distintos de los que armaron weights.csv: run.json conserva el registro "
+                    "y suma esta llamada (etapas %s) a 'reejecuciones'", ", ".join(etapas))
+        actualizar_run(run_dir, reejecuciones=[*run.get("reejecuciones", []),
+                                               {"etapas": etapas, "config": cfg.raw, **actual}])
+
+
+def config_de_corrida(cfg: Config, run_dir: Path) -> Config:
+    """`cfg` con la config que registró run_dir/run.json (la que armó weights.csv). Las claves que esa
+    corrida no tenía (código posterior) salen de `cfg`."""
+    reg = json.loads((run_dir / "run.json").read_text(encoding="utf-8")).get("config", {})
+    raw = {s: {**v, **reg.get(s, {})} if isinstance(v, dict) else reg.get(s, v) for s, v in cfg.raw.items()}
+    return dataclasses.replace(cfg, raw=raw)
 
 
 def precios_usd(cfg: Config, cierres: pd.DataFrame, monedas: dict[str, str]) -> tuple[pd.DataFrame, pd.Series]:
@@ -374,9 +395,11 @@ def etapa_6(cfg: Config, run_dir: Path, fast: bool = False) -> None:
 
 
 def etapa_7(cfg: Config, run_dir: Path) -> None:
-    """Cambios contra la corrida anterior (cambios.csv, con atribución) y reporte PDF (runs/<fecha>/report.pdf)."""
+    """Cambios contra la corrida anterior (cambios.csv, con atribución) y reporte PDF (runs/<fecha>/report.pdf),
+    con la config registrada en run.json y no la de hoy (rehacer un reporte viejo muestra la suya)."""
     from report import atribucion, build_report
 
+    cfg = config_de_corrida(cfg, run_dir)
     atribucion.calcular(run_dir, cfg)
     ruta = build_report.construir(run_dir, cfg)
     actualizar_run(run_dir, reporte=ruta.name)
@@ -429,10 +452,11 @@ def main(argv: list[str] | None = None) -> None:
                         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s", datefmt="%H:%M:%S")
     cfg = config_mod.cargar(a.config)
     run_dir = carpeta_corrida(cfg, a.fecha, a.fast)
-    etapa_0(cfg, run_dir)
+    etapas = etapas_a_correr(a.only, a.desde, a.fast)
+    etapa_0(cfg, run_dir, etapas)
     actualizar_run(run_dir, modo="fast (sin 4a/4b)" if a.fast else "completo")
     funcs = registro()
-    for e in etapas_a_correr(a.only, a.desde, a.fast):
+    for e in etapas:
         if e not in funcs:
             log.warning("etapa %s todavía no implementada, se saltea", e)
             continue
