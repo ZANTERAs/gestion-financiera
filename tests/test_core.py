@@ -10,7 +10,7 @@ import pytest
 
 from core import config as config_mod
 from core import data, fx, schemas
-from tests.conftest import ohlcv_sintetico
+from tests.conftest import csv_rava, ohlcv_sintetico
 
 
 # ── config ────────────────────────────────────────────────────────────────────
@@ -143,6 +143,33 @@ def test_descarga_mucho_mas_corta_no_pisa_la_cache(tmp_path, fake_yf):
     os.utime(ruta, (viejo, viejo))
     assert data.descargar_diario(["AAPL"], tmp_path, anios=1, ttl_horas=12) == {}
     pd.testing.assert_frame_equal(data.cargar_diario("AAPL", tmp_path), completa)
+
+
+def test_rava_manda_y_la_cache_pone_la_historia_y_los_huecos(tmp_path, monkeypatch):
+    """MERVAL desde Rava (2026-11-11): manda Rava; la historia previa y las ruedas que le faltan salen de
+    la caché llevadas a su escala; las filas de feriado (copia del cierre anterior) se descartan."""
+    k = 28.4895
+    yahoo = ohlcv_sintetico(n=300, base=2_000_000, seed=6)
+    feriado, hueco, distinto = yahoo.index[150], yahoo.index[220], yahoo.index[110]
+    rava = yahoo.iloc[100:] / k
+    rava.loc[feriado, ["Open", "High", "Low", "Close"]] = rava["Close"].shift()[feriado]
+    rava = rava.drop(hueco)
+    rava.loc[distinto, "Close"] *= 1.05
+    data._guardar(yahoo.drop(feriado), tmp_path / "diario" / "^MERV.parquet")
+    monkeypatch.setattr(data, "_csv_rava", lambda especie: csv_rava(rava, especie))
+
+    assert data.descargar_rava("^MERV", "MERVAL", tmp_path, ttl_horas=0) is None
+    m = data.cargar_diario("^MERV", tmp_path)
+    assert len(m) == 299 and feriado not in m.index
+    assert m.Close.iloc[0] == pytest.approx(yahoo.Close.iloc[0] / k)          # historia previa, a escala de Rava
+    assert m.at[hueco, "Close"] == pytest.approx(yahoo.at[hueco, "Close"] / k)
+    assert m.at[distinto, "Close"] == pytest.approx(rava.at[distinto, "Close"])  # donde difieren, manda Rava
+
+    def sin_red(especie):
+        raise OSError("sin red")
+    monkeypatch.setattr(data, "_csv_rava", sin_red)
+    assert data.descargar_rava("^MERV", "MERVAL", tmp_path, ttl_horas=0).startswith("OSError")
+    pd.testing.assert_frame_equal(data.cargar_diario("^MERV", tmp_path), m)    # la caché queda como estaba
 
 
 def test_falla_pasajera_se_reintenta_una_vez(tmp_path, fake_yf):

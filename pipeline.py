@@ -212,10 +212,13 @@ def etapa_1(cfg: Config, run_dir: Path, fast: bool = False) -> None:
             pass
     fx_tk = sorted({f"{m}USD=X" for t, m in monedas.items() if m not in ("USD", "ARS")})
 
-    contexto = [ing["benchmark"], *ing["mercado"], *ing["etfs_sector"], *fx_tk]
+    contexto = [*ing["mercado"], *ing["etfs_sector"], *fx_tk]
     diarios = list(dict.fromkeys(unders + pares + contexto))
     log.info("precios diarios de %d tickers", len(diarios))
     fallos_diario = data.descargar_diario(diarios, cache, ing["anios_diario"], ttl["precios"])
+    # S&P dejó de calcular el MERVAL el 16/10/2026 (desde el 19/10 es el MSCI MERVAL) y Yahoo no lo sigue
+    data.descargar_rava(ing["benchmark"], "MERVAL", cache, ttl["precios"])
+    diarios.append(ing["benchmark"])
 
     log.info("estados contables de %d CEDEARs", len(cedears))
     fallos_estados = data.descargar_estados(cedears, cache, ttl["estados"], hilos)

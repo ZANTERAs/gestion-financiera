@@ -33,6 +33,7 @@ log = logging.getLogger(__name__)
 
 # Paleta de referencia (skill dataviz), modo claro: es un documento impreso.
 SERIE = {"Cartera": "#2a78d6", "Benchmark": "#eb6834", "MERVAL": "#1baf7a"}   # slots 1–3, validados all-pairs
+ETIQUETA_MERVAL = "MERVAL (S&P hasta 16/10/2026, MSCI desde 19/10)"
 SECUENCIAL = "#2a78d6"
 DIVERGENTE = ["#184f95", "#f0efec", "#e34948"]                               # azul ↔ gris ↔ rojo
 TINTA, TINTA_2, GRILLA, SUPERFICIE = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
@@ -142,9 +143,9 @@ def grafico_valor_y_drawdown(eq: pd.DataFrame) -> io.BytesIO:
     """Curva de valor (base 1) y drawdown de cartera, benchmark 20/80 y MERVAL; leyenda + etiqueta al final."""
     dd = eq / eq.cummax() - 1
     fig, (a1, a2) = plt.subplots(2, 1, figsize=(11, 5.6), sharex=True, gridspec_kw={"height_ratios": [1.5, 1]})
-    for col, nombre in [("Cartera", "Cartera"), ("Benchmark", "Benchmark 20/80"), ("MERVAL", "MERVAL (informativo)")]:
+    for col, nombre in [("Cartera", "Cartera"), ("Benchmark", "Benchmark 20/80"), ("MERVAL", ETIQUETA_MERVAL)]:
         a1.plot(eq.index, eq[col], color=SERIE[col], linewidth=2, label=nombre)
-        a1.annotate(f"{nombre} {num(eq[col].iloc[-1])}", (eq.index[-1], eq[col].iloc[-1]), xytext=(6, 0),
+        a1.annotate(f"{nombre.split(' (')[0]} {num(eq[col].iloc[-1])}", (eq.index[-1], eq[col].iloc[-1]), xytext=(6, 0),
                     textcoords="offset points", va="center", fontsize=8, color=TINTA, annotation_clip=False)
         a2.plot(dd.index, dd[col], color=SERIE[col], linewidth=2, label=nombre)
     a1.set_title("Valor histórico de las posiciones actuales (no es desempeño de la estrategia) — base 1, USD",
@@ -433,8 +434,8 @@ def seccion_riesgo(d: dict, est: Estilos) -> list:
     r = d["riesgo"]
     filas = [["", "Retorno anual", "Volatilidad", "Sharpe (rf " + pct(r["rf_anual"], 1) + ")", "Máx. drawdown", "VaR 95% diario"]]
     for nombre, m in [("Cartera", r["cartera"]), ("Benchmark 20% MERVAL + 80% SPY", r["benchmark"]),
-                      ("MERVAL (informativo)", r["merval"])]:
-        filas.append([_b(nombre, est), pct(m["Retorno_anualizado"]), pct(m["Volatilidad_anualizada"]),
+                      (ETIQUETA_MERVAL, r["merval"])]:
+        filas.append([_b(escape(nombre), est), pct(m["Retorno_anualizado"]), pct(m["Volatilidad_anualizada"]),
                       num(m["Sharpe_anualizado"]), pct(m["Max_drawdown"]), pct(m["VaR_hist_95"], 2)])
     perfil = r["perfil"]
     eq = pd.DataFrame(r["equity"]).assign(fecha=lambda x: pd.to_datetime(x.fecha)).set_index("fecha")

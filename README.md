@@ -273,6 +273,11 @@ como posible cambio de ticker (casos: GOLD → B, BK → BNY).**
   sumarla a `Ke` y a `Kd` por separado, con lo que el WACC subiría
   `prima × (0,70 + 0,30 × (1 − 0,21)) = prima × 0,937`. AR (EMBI, spread de mercado diario) y el
   resto (Damodaran, default spread por rating) son medidas parecidas, no idénticas.
+- **MERVAL:** S&P lo calculó hasta el 16/10/2026 y desde el 19/10 es el MSCI MERVAL (sin CEDEARs,
+  tope de 15% por acción). Yahoo no lo sigue: desde 2021-11 sale del CSV público de Rava Bursátil
+  (sin API ni contrato) y antes, de la historia de Yahoo llevada a la escala de Rava (÷ 28,4895). En
+  33 ruedas Rava y Yahoo difieren más de 0,5% (manda Rava) y a Rava le faltan 20 ruedas en las que
+  BYMA operó (se completan con Yahoo).
 - **Sector:** clasificación de Yahoo (parecida a GICS, no idéntica), con overrides documentados en
   `universe.csv`.
 - **Múltiplos EV/EBITDA:** fijos por sector en el repo de valuación, no por peers.

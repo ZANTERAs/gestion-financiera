@@ -12,6 +12,7 @@ Layout de la caché (`rutas.cache`):
 """
 from __future__ import annotations
 
+import io
 import json
 import logging
 import time
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import pandas as pd
+import requests
 import yfinance as yf
 
 from core import schemas
@@ -154,6 +156,54 @@ def descargar_diario(tickers: list[str], cache: Path, anios: int, ttl_horas: flo
     inicio = (date.today() - timedelta(days=int(anios * 365.25))).isoformat()
     return _descargar_ohlcv(tickers, lambda t: cache / "diario" / f"{t}.parquet", ttl_horas,
                             ruta_div=lambda t: cache / "dividendos" / f"{t}.parquet", start=inicio)
+
+
+URL_RAVA = "https://www.rava.com/perfil/descarga-historicos/{}"   # botón "Descargar Excel" del perfil (es un CSV)
+
+
+def _csv_rava(especie: str) -> str:
+    """CSV de cotizaciones históricas diarias de Rava Bursátil (~5 años, sin login)."""
+    r = requests.get(URL_RAVA.format(especie), headers={"User-Agent": "Mozilla/5.0"}, timeout=60)
+    r.raise_for_status()
+    return r.content.decode("utf-8-sig")
+
+
+def descargar_rava(ticker: str, especie: str, cache: Path, ttl_horas: float) -> str | None:
+    """Baja `especie` de Rava y la guarda en la caché como el OHLCV diario de `ticker`.
+
+    Rava manda en las fechas que tiene. La historia anterior y las ruedas que a Rava le faltan
+    salen de la caché, llevadas a la escala de Rava con la mediana del cociente en las fechas
+    comunes (el MSCI MERVAL es el S&P MERVAL ÷ 28,4895). Las filas de feriado, que repiten el
+    cierre anterior, se descartan.
+
+    Returns:
+        motivo del fallo, o None si salió bien. Si falla, la caché queda como estaba.
+    """
+    ruta = cache / "diario" / f"{ticker}.parquet"
+    if _fresco(ruta, ttl_horas):
+        return None
+    ohlc = COLS_OHLCV[:4]
+    try:
+        r = pd.read_csv(io.StringIO(_csv_rava(especie)), parse_dates=["fecha"]).set_index("fecha")
+        r = r.rename(columns={"apertura": "Open", "maximo": "High", "minimo": "Low", "cierre": "Close",
+                              "volumen": "Volume"})[COLS_OHLCV].astype(float)
+        nuevo = _limpiar_ohlcv(r[~r[ohlc].eq(r["Close"].shift(), axis=0).all(axis=1)])
+        if ruta.exists():
+            previo = pd.read_parquet(ruta)
+            comun = previo.index.intersection(nuevo.index)
+            if comun.empty:
+                raise ValueError("sin fechas en común con la caché para empalmar")
+            k = (previo.loc[comun, "Close"] / nuevo.loc[comun, "Close"]).median()
+            if abs(k - 1) > 1e-6:
+                log.info("%s: historia de la caché llevada a la escala de Rava (÷ %.4f)", ticker, k)
+            previo[ohlc] = previo[ohlc] / k
+            nuevo = _limpiar_ohlcv(nuevo.combine_first(previo))
+        _guardar(nuevo, ruta)
+        log.info("%s desde Rava (%s): %d ruedas hasta %s", ticker, especie, len(nuevo), f"{nuevo.index.max():%Y-%m-%d}")
+        return None
+    except Exception as e:  # red, formato del CSV o empalme: la caché anterior sigue sirviendo
+        log.warning("fallo %s (Rava %s): %s: %s; se conserva la caché", ticker, especie, type(e).__name__, e)
+        return f"{type(e).__name__}: {e}"
 
 
 def descargar_horario(tickers: list[str], cache: Path, ttl_horas: float) -> dict[str, str]:

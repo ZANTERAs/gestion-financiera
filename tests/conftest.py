@@ -37,6 +37,13 @@ def ohlcv_sintetico(n: int = 300, base: float = 100.0, seed: int = 0, freq: str 
     )
 
 
+def csv_rava(ohlcv: pd.DataFrame, especie: str) -> str:
+    """El CSV de Rava (descarga-historicos) armado desde un OHLCV, con sus columnas en castellano."""
+    return pd.DataFrame({"especie": especie, "apertura": ohlcv.Open, "maximo": ohlcv.High, "minimo": ohlcv.Low,
+                         "ultimo": ohlcv.Close, "fecha": ohlcv.index.strftime("%Y-%m-%d"), "cierre": ohlcv.Close,
+                         "volumen": 0}).to_csv(index=False)
+
+
 class FakeTicker:
     def __init__(self, yf: "FakeYF", t: str):
         self.yf, self.t = yf, t
@@ -121,5 +128,6 @@ def fake_yf(monkeypatch) -> FakeYF:
     precios["EURUSD=X"]["Volume"] = 0.0
     fake = FakeYF(precios, monedas={"BAS.DE": "EUR", "GGAL.BA": "ARS"}, rotos={"ROTO"})
     monkeypatch.setattr(data, "yf", fake)
+    monkeypatch.setattr(data, "_csv_rava", lambda especie: csv_rava(precios["^MERV"], especie))
     monkeypatch.setattr(data, "PAUSA_REINTENTO", 0)
     return fake
