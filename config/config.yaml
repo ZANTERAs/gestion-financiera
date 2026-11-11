@@ -68,6 +68,7 @@ pronostico:
   p50_escala: 0.10           # p50_norm = clip(P50_20d / p50_escala, -1, 1); comp_pron = p50_norm × conf
   timing_score_min: 0.5      # 4b: score ≥ esto y P50_1sem < 0 → entrada_escalonada
   procesos: 4                # 4a/4b entrenan tickers en paralelo (hilos de torch = núcleos / procesos)
+  significancia: {alfa: 0.05, metodo: bhy}   # 4a, informativo: p del IC ajustado entre los tickers (Harvey & Liu)
 
 score:
   peso_heat: 0.35

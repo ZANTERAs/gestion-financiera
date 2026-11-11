@@ -10,6 +10,7 @@ import pytest
 import pipeline
 from adapters import forecast_daily, timing_hourly
 from core import data
+from core import pruebas_multiples as pm
 from portfolio import build
 from tests.conftest import ohlcv_sintetico
 from tests.test_adapters import cache_sintetico  # noqa: F401  (fixture)
@@ -25,6 +26,7 @@ def test_confianza(ic, conf):
 class FakeFD:
     """Imita vendor/forecast_daily: guarda llamadas y devuelve metadatos con la forma real."""
     SECTOR_TO_ETF = {"Technology": "XLK"}
+    WINDOW, HORIZON, WF_SPLITS, WF_BURN_IN = 60, 20, 5, 0.60
 
     def __init__(self, guardado: dict | None = None, falla: bool = False):
         self.guardado, self.falla, self.llamadas, self.cierres = guardado, falla, [], {}
@@ -35,7 +37,7 @@ class FakeFD:
     @staticmethod
     def meta(ic=0.2, p50=4.0):
         return {"trained_at": datetime.now().isoformat(timespec="seconds"), "quantiles": [0.1, 0.5, 0.9],
-                "wf_metrics": {"wf_ic_mean": ic, "wf_coverage_mean": 0.78},
+                "n_rows": 3700, "wf_metrics": {"wf_ic_mean": ic, "wf_coverage_mean": 0.78},
                 "forecast": {"from_date": "2025-02-24", "p10_pct": -6.0, "p50_pct": p50, "p90_pct": 12.0}}
 
     def forecast_from_saved(self, df, und, d, max_age_days):
@@ -138,6 +140,50 @@ def test_4a_error_en_un_ticker_no_corta(cfg, cache_4a, monkeypatch):
     monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: FakeFD(falla=True))
     df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
     assert df.at["AAPL", "conf"] == 0 and "sin convergencia" in df.at["AAPL", "motivo"]
+    assert df[["ic_n_eff", "ic_p", "ic_p_ajustado"]].isna().all(axis=None) and pd.isna(df.at["AAPL", "ic_significativo"])
+
+
+def test_secuencias_test_wf_a_mano():
+    # n=400, w=10, h=5, 2 folds, burn 0,5: burn 200, fold 100, len_X 385
+    # k=0: min(291, 385) − 190 = 101; k=1: min(391, 385) − 290 = 95
+    assert forecast_daily.secuencias_test_wf(400, window=10, horizon=5, splits=2, burn_in=0.5) == 196
+    # n=100: fold 25 ≥ 10+5+5 → k=0: min(66, 85) − 40 = 26; k=1: min(91, 85) − 65 = 20
+    assert forecast_daily.secuencias_test_wf(100, window=10, horizon=5, splits=2, burn_in=0.5) == 46
+    assert forecast_daily.secuencias_test_wf(60, window=10, horizon=5, splits=2, burn_in=0.5) == 0    # fold 15 < 20: corta
+    # con los valores del vendor (60/20/5/0,60): n=3700 → 4 folds de 297 + el último recortado por len_X (276)
+    assert forecast_daily.secuencias_test_wf(3700) == 4 * 297 + 276
+
+
+def test_secuencias_test_wf_lee_el_vendor(monkeypatch):
+    class Otro(FakeFD):
+        WINDOW, HORIZON, WF_SPLITS, WF_BURN_IN = 10, 5, 2, 0.5
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: Otro())
+    assert forecast_daily.secuencias_test_wf(400) == 196
+
+
+def test_significancia_ic_orden_y_nan(monkeypatch):
+    """BHY sólo entre los tickers con IC; respeta el orden; sin modelo → NaN y no cuenta como prueba."""
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: FakeFD())
+    fc = pd.DataFrame({"ticker": ["A", "B", "C", "D"], "ic": [0.05, None, 0.35, -0.50]})
+    out = forecast_daily.significancia(fc, pd.Series({"A": 3700, "C": 3700, "D": 1600}), 0.05, "bhy").set_index("ticker")
+    n_eff = (4 * 297 + 276) / 20
+    assert out.at["A", "ic_n_eff"] == pytest.approx(n_eff) and pd.isna(out.at["B", "ic_n_eff"])
+    p = [pm.significancia_ic(0.05, n_eff)["p"], pm.significancia_ic(0.35, n_eff)["p"],
+         pm.significancia_ic(-0.50, forecast_daily.secuencias_test_wf(1600) / 20)["p"]]
+    assert out.loc[["A", "C", "D"], "ic_p"].tolist() == pytest.approx(p)
+    assert out.loc[["A", "C", "D"], "ic_p_ajustado"].tolist() == pytest.approx(pm.ajustar_p(p, "bhy").tolist())
+    assert pd.isna(out.at["B", "ic_p_ajustado"]) and pd.isna(out.at["B", "ic_significativo"])
+    assert bool(out.at["C", "ic_significativo"]) and not out.at["A", "ic_significativo"]
+    assert out.at["D", "ic_p_ajustado"] <= 0.05 and not out.at["D", "ic_significativo"]   # IC negativo no es señal
+
+
+def test_4a_significancia_con_defaults_si_la_config_no_la_trae(cfg, cache_4a, monkeypatch):
+    del cfg["pronostico"]["significancia"]
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: FakeFD())
+    df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
+    assert list(df.reset_index().columns) == forecast_daily.COLUMNAS
+    assert df.at["AAPL", "ic_p"] == pytest.approx(df.at["AAPL", "ic_p_ajustado"])          # una sola prueba
+    assert df.at["AAPL", "conf"] == pytest.approx(0.2 / 0.3)                              # conf no cambia
 
 
 # ── 4b ────────────────────────────────────────────────────────────────────────
