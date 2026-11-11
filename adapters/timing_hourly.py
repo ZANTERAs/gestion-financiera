@@ -9,17 +9,38 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from adapters import importar_vendor
 from adapters.forecast_daily import _seguro
 from core import data
+from core import pruebas_multiples as pm
 from core.config import Config
 
 log = logging.getLogger(__name__)
 
 COLUMNAS = ["ticker", "underlying", "aplica", "as_of", "score_4b", "p_lo", "p50", "p_hi", "ventana",
-            "fuente", "motivo"]
+            "fuente", "motivo", "ic", "ic_n_eff", "ic_p", "ic_p_ajustado"]
+
+
+def significancia_ventana(config_4b: dict) -> dict:
+    """IC, n_eff y p-valor de la ventana elegida, con el p ajustado por la cantidad de ventanas probadas.
+
+    La ganadora es la mejor de `all_windows` (4 en el autotune): su IC está inflado por haber elegido
+    entre N, por eso se ajusta con Šidák (`pm.ajustar_p_suelto`). n_eff = n_val / horizon (los retornos
+    a `horizon` barras se superponen). Informativo: no cambia `entrada_escalonada`. Sin datos → NaN.
+    """
+    nan = dict.fromkeys(["ic", "ic_n_eff", "ic_p", "ic_p_ajustado"], np.nan)
+    ventanas = config_4b.get("all_windows") or []
+    elegida = next((v for v in ventanas if v.get("label") == config_4b.get("best_window")), None)
+    horizon = (config_4b.get("model_config") or {}).get("horizon")
+    if elegida is None or not horizon or not elegida.get("n_val"):
+        return nan
+    ic = (elegida.get("metrics") or {}).get("ic")
+    s = pm.significancia_ic(np.nan if ic is None else float(ic), pm.n_efectivo(elegida["n_val"], horizon))
+    p_aj = pm.ajustar_p_suelto(s["p"], len(ventanas), "sidak") if np.isfinite(s["p"]) else np.nan
+    return {"ic": s["ic"], "ic_n_eff": s["n_eff"], "ic_p": s["p"], "ic_p_ajustado": p_aj}
 
 
 def cotiza_en_eeuu(underlying: str) -> bool:
@@ -94,7 +115,7 @@ def run(tickers: list[str], cfg: Config, sectores: pd.Series) -> pd.DataFrame:
         filas.append({"ticker": t, "underlying": und, "aplica": True, "as_of": df.index.max(),
                       "score_4b": r["config"]["best_score"], "p_lo": fc["p10"] / 100, "p50": fc["p50"] / 100,
                       "p_hi": fc["p90"] / 100, "ventana": r["config"]["best_window"], "fuente": r["fuente"],
-                      "motivo": ""})
+                      "motivo": "", **significancia_ventana(r["config"])})
         log.info("4b %s: P50 1 sem %+.2f%%, score %.2f (%s)", t, fc["p50"], r["config"]["best_score"], r["fuente"])
     out = pd.DataFrame(filas).reindex(columns=COLUMNAS)
     out["as_of"] = pd.to_datetime(out["as_of"], utc=True).dt.tz_localize(None)

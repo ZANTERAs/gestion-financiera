@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -192,6 +193,26 @@ def test_4a_significancia_con_defaults_si_la_config_no_la_trae(cfg, cache_4a, mo
 
 # ── 4b ────────────────────────────────────────────────────────────────────────
 
+VENTANAS = [{"label": "3-Month", "n_val": 84, "metrics": {"ic": 0.94}},     # la del IC más alto no es la elegida
+            {"label": "6-Month", "n_val": 195, "metrics": {"ic": 0.20}},
+            {"label": "1-Year", "n_val": 420, "metrics": {"ic": 0.676}},
+            {"label": "2-Year", "n_val": 840, "metrics": {"ic": 0.10}}]
+
+
+def test_significancia_ventana_4b():
+    s = timing_hourly.significancia_ventana({"best_window": "1-Year", "model_config": {"horizon": 35},
+                                             "all_windows": VENTANAS})
+    simple = pm.significancia_ic(0.676, 12)                       # n_eff = 420 / 35
+    assert s["ic"] == 0.676 and s["ic_n_eff"] == 12 and s["ic_p"] == pytest.approx(simple["p"])
+    assert s["ic_p_ajustado"] == pytest.approx(1 - (1 - simple["p"]) ** 4)    # Šidák con las 4 ventanas
+    assert simple["p"] < 0.05 < s["ic_p_ajustado"]
+    viejo = timing_hourly.significancia_ventana({"best_window": "1-Year", "best_score": 0.6})  # sin all_windows
+    assert all(np.isnan(v) for v in viejo.values())
+    sin_ic = timing_hourly.significancia_ventana({"best_window": "1-Year", "model_config": {"horizon": 35},
+                                                  "all_windows": [{"label": "1-Year", "n_val": 420, "metrics": {}}]})
+    assert np.isnan(sin_ic["ic_p_ajustado"])                       # no 1,0: sin IC no hay prueba
+
+
 class FakeCompare:
     SECTOR_TO_ETF = {"Technology": "XLK"}
 
@@ -205,7 +226,8 @@ class FakeCompare:
         self.llamadas.append("autotune")
         payload = {"ticker": und, "best_score": 0.6, "best_window": "1-Year",
                    "selected_at_utc": datetime.now(timezone.utc).isoformat(),
-                   "best_forecast": {"p10": -4.0, "p50": -1.5, "p90": 2.0}}
+                   "best_forecast": {"p10": -4.0, "p50": -1.5, "p90": 2.0},
+                   "model_config": {"horizon": 35}, "all_windows": VENTANAS}
         out_path.write_text(json.dumps(payload), encoding="utf-8")
         return {"payload": payload}
 
@@ -236,6 +258,7 @@ def test_4b_solo_eeuu_y_reusa_config_reciente(cfg, cache_4a, monkeypatch):
     assert not df.at["BAS", "aplica"] and "fuera de EE.UU." in df.at["BAS", "motivo"]
     assert comp.llamadas == ["autotune"] and df.at["AAPL", "fuente"] == "autotune"
     assert df.at["AAPL", "score_4b"] == 0.6 and df.at["AAPL", "p50"] == pytest.approx(-0.015)
+    assert df.at["AAPL", "ic"] == 0.676 and df.at["AAPL", "ic_n_eff"] == 12 and pd.isna(df.at["BAS", "ic_p"])
 
     df = timing_hourly.run(["AAPL"], cfg, sect).set_index("ticker")          # config de recién → predict
     assert pred.llamadas == ["predict"] and df.at["AAPL", "fuente"] == "reusado"
