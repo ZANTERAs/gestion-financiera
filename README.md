@@ -157,8 +157,10 @@ futuras de los títulos de `FUTURE_IMPROVEMENTS.md`: editar ahí, no en el códi
    La selección pasa a las etapas 4a/4b y a la cartera (`run.json: top_pronostico`); quién se queda,
    entra y sale (con motivo) queda en `run.json: seleccion`. Sin corrida anterior es el top 10 de siempre.
 4. **Etapa 4a (pronóstico 20 ruedas, BiLSTM):** sobre el top 10, con el subyacente en USD.
-   `IC` = promedio del walk-forward de 5 folds; `conf = min(1, IC / 0,30)` y `conf = 0` si
-   `IC < 0,10`. Componente del score: `comp_pron = clip(P50_20d / 0,10, −1, 1) × conf`.
+   `IC` = promedio del walk-forward de 5 folds; `conf = min(1, IC / 0,30)` y `conf = 0` si el IC
+   no es significativo al 5% en una prueba simple (`pronostico.ic_min_alfa`): el IC mínimo depende de
+   las observaciones independientes de cada ticker (~0,23 con 15 años, ~0,35 con 6 años; hasta el
+   2026-11-11 era 0,10 fijo). Componente del score: `comp_pron = clip(P50_20d / 0,10, −1, 1) × conf`.
    - **Moneda:** el modelo corre sobre el subyacente **en USD**, porque es el retorno que gana
      quien tiene el CEDEAR. Para subyacentes que cotizan en otra moneda (hoy MBG en EUR, BBAS3 y
      SUZB3 en BRL) se multiplican Open/High/Low/Close por el tipo de cambio diario

@@ -378,7 +378,16 @@ def seccion_cartera(d: dict, cfg: Config, est: Estilos) -> list:
     ]
 
 
-def seccion_tickers(d: dict, est: Estilos) -> list:
+def regla_conf(cfg: Config) -> str:
+    """La regla de conf de 4a con la que se armó la corrida (las viejas usaban un IC mínimo fijo)."""
+    p = cfg["pronostico"]
+    corte = (f"0 si el IC no es significativo al {p['ic_min_alfa']:.0%} en una prueba simple (el IC mínimo "
+             "depende de cuántas observaciones independientes tiene cada ticker)" if "ic_min_alfa" in p
+             else f"0 si IC < {num(p['ic_min'])}")
+    return f"conf = min(1, IC / {num(p['ic_completo'])}), y {corte}."
+
+
+def seccion_tickers(d: dict, cfg: Config, est: Estilos) -> list:
     w, val, heat, fc, tm = d["pesos"], d["val"].set_index("ticker"), d["heat"].set_index("ticker"), d["fc"], d["tm"]
     tickers = w[w.bloque == "cedear"].ticker.tolist()
     fc = fc.set_index("ticker") if fc is not None else pd.DataFrame(index=tickers)
@@ -417,7 +426,7 @@ def seccion_tickers(d: dict, est: Estilos) -> list:
         tabla(p_filas, est, [1.6 * cm, 1.6 * cm, 1.3 * cm, 1.7 * cm, 8.2 * cm, 3.4 * cm, 4.6 * cm, 1.8 * cm]),
         Paragraph("La banda se muestra con su <b>cobertura histórica</b> en el walk-forward (qué fracción de los "
                   "retornos reales cayó adentro), no como la cobertura nominal de sus cuantiles. "
-                  "conf = min(1, IC / 0,30), y 0 si IC < 0,10. Timing a 1 semana sólo para subyacentes en EE.UU.", est.chico),
+                  f"{regla_conf(cfg)} Timing a 1 semana sólo para subyacentes en EE.UU.", est.chico),
     ]
 
 
@@ -561,7 +570,7 @@ def construir(run_dir: Path, cfg: Config) -> Path:
         canvas.restoreState()
 
     historia = (seccion_resumen(d, cfg, est) + seccion_cambios(d, cfg, est) + seccion_cartera(d, cfg, est)
-                + seccion_tickers(d, est)
+                + seccion_tickers(d, cfg, est)
                 + seccion_riesgo(d, est) + seccion_exclusiones(d, est) + seccion_cierre(cfg.raiz, est)
                 + seccion_anexo(d, est))
     doc.build(historia, onFirstPage=pie, onLaterPages=pie)

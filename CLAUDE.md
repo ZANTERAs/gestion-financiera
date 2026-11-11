@@ -219,12 +219,15 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
 - Ratios CEDEAR: completados de memoria y **marcados `ratio_verificado = False`** (locales = True, ratio 1).
 - 4b: **excluir subyacentes no-US** (BARS_PER_DAY=7 asume sesión US) y registrar el motivo.
 - WACC: opción B con las reglas de §3.4.
+- 4a (2026-11-11, opción B entre A/B/C): `conf = 0` si el IC < `pm.ic_desde_p(0.05, n_eff)` (IC crítico de una
+  prueba simple, n_eff = secuencias de test del WF / 20); reemplaza `ic_min: 0.10`. Sobre el 11/11 quedan con
+  señal MBG, SUZB3 y CAAP; las significancias ajustadas (BHY) son informativas (`forecast_20d.ic_p_ajustado`).
 - YPF: ratio 10 por split 10:1 de YPFD.BA el 2026-08-03 (verificado con `yf.Ticker("YPFD.BA").splits`; pasa el filtro en 3566/3566 fechas).
 
 **Propuestas en el plan, el usuario no las objetó pero tampoco las confirmó una por una** (confirmar si surge duda):
 - Normalización de S: `heat/100`; `val` y `P50·conf` min-max entre candidatos de la corrida (un solo candidato → 0,5).
 - `--fast`: sin 4a, renormalizar pesos de S a 0,5/0,5.
-- 4b es **informativa** ("entrar ahora / esperar") y no entra en S; corre sólo para tickers con IC ≥ 0,10.
+- 4b es **informativa** ("entrar ahora / esperar") y no entra en S; corre sobre el top N (sólo subyacentes en EE.UU.).
 - Topes 10% activo / 30% sector aplican a todo, incluido el bloque local; config valida
   `bloque_local × 0,35 ≤ tope_activo` (ya implementado en `core/config.validar`).
 - Si los topes no dejan asignar todo (pocos CEDEARs) → línea `CASH_USD` sin tope para que sume 1.
@@ -261,7 +264,8 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
 - Respetar la duplicación deliberada compare/predict (ver su CLAUDE.md). Plotly lazy.
 - Adaptador: `best_config.json` < 28 días → predict (1-2 min), si no autotune (7-9 min).
 
-**Etapa 4a:** señal pesa 0 si `wf_ic_mean < 0.10`; `conf = min(1, IC/0.30)`.
+**Etapa 4a:** señal pesa 0 si `wf_ic_mean` < IC crítico al 5% de una prueba simple según su n_eff
+(`pronostico.ic_min_alfa`, opción B elegida el 2026-11-11; antes 0.10 fijo); `conf = min(1, IC/0.30)`.
 
 ---
 

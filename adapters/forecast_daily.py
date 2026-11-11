@@ -108,9 +108,13 @@ def planificar(edades: dict[str, int | None], max_edad: int, max_reentrenos: int
     return plan
 
 
-def confianza(ic: float | None, ic_min: float, ic_completo: float) -> float:
-    """conf = min(1, IC / ic_completo); 0 si IC < ic_min o no hay IC."""
-    if ic is None or pd.isna(ic) or ic < ic_min:
+def confianza(ic: float | None, n_eff: float, alfa: float, ic_completo: float) -> float:
+    """conf = min(1, IC / ic_completo); 0 si el IC no es significativo al `alfa` en una prueba simple.
+
+    El IC mínimo es el IC crítico para las `n_eff` observaciones independientes del ticker
+    (`pm.ic_desde_p(alfa, n_eff)`: ~0,23 con 70, ~0,35 con 32). Sin IC o sin n_eff (≤ 2) → 0.
+    """
+    if ic is None or pd.isna(ic) or pd.isna(n_eff) or n_eff <= 2 or ic < pm.ic_desde_p(alfa, n_eff):
         return 0.0
     return min(1.0, ic / ic_completo)
 
@@ -218,7 +222,7 @@ def run(tickers: list[str], cfg: Config, sectores: pd.Series) -> pd.DataFrame:
         ic = (meta.get("wf_metrics") or {}).get("wf_ic_mean")
         filas.append({
             "ticker": t, "underlying": und, "as_of": pd.Timestamp(fc["from_date"]),
-            "ic": ic, "conf": confianza(ic, p["ic_min"], p["ic_completo"]),
+            "ic": ic,
             "p_lo": fc["p10_pct"] / 100, "p50": fc["p50_pct"] / 100, "p_hi": fc["p90_pct"] / 100,
             "q_lo": meta["quantiles"][0], "q_hi": meta["quantiles"][-1],
             "coverage": (meta.get("wf_metrics") or {}).get("wf_coverage_mean"),
@@ -230,6 +234,7 @@ def run(tickers: list[str], cfg: Config, sectores: pd.Series) -> pd.DataFrame:
     sig = {**SIGNIFICANCIA, **p.get("significancia", {})}
     out = significancia(pd.DataFrame(filas).reindex(columns=COLUMNAS), pd.Series(n_rows, dtype=float),
                         sig["alfa"], sig["metodo"])
+    out["conf"] = [confianza(ic, n, p["ic_min_alfa"], p["ic_completo"]) for ic, n in zip(out.ic, out.ic_n_eff)]
     log.info("4a significancia (%s, alfa %.2f): %d de %d IC significativos", sig["metodo"], sig["alfa"],
              out.ic_significativo.sum(), out.ic_p.notna().sum())
     return out.reindex(columns=COLUMNAS)

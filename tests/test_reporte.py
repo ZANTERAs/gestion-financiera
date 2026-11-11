@@ -1,6 +1,7 @@
 """Etapa 7: el reporte se arma con las salidas de una corrida sintética (sin red, sin 4a/4b)."""
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import numpy as np
@@ -44,6 +45,14 @@ def test_reporte_de_una_corrida_fast(cfg, cache_sintetico):  # noqa: F811
     pdf = (run_dir / "report.pdf").read_bytes()
     assert pdf.startswith(b"%PDF") and len(pdf) > 20_000
     assert json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["reporte"] == "report.pdf"
+
+
+def test_regla_conf_sigue_la_config_de_la_corrida(cfg):
+    assert "no es significativo al 5%" in build_report.regla_conf(cfg)
+    vieja = {**cfg["pronostico"], "ic_min": 0.10}
+    del vieja["ic_min_alfa"]
+    cfg_vieja = dataclasses.replace(cfg, raw={**cfg.raw, "pronostico": vieja})
+    assert build_report.regla_conf(cfg_vieja) == "conf = min(1, IC / 0,30), y 0 si IC < 0,10."
 
 
 def test_grupos_correlacionados_y_probabilidades():

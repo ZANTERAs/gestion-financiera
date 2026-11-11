@@ -61,7 +61,8 @@ valuacion:
     "NO": {valor: 0.0, fuente: "mercado desarrollado"}
 
 pronostico:
-  ic_min: 0.10               # debajo de este IC la señal pesa 0
+  ic_min_alfa: 0.05          # la señal pesa 0 si el IC no es significativo a este nivel en una prueba simple
+                             # (IC crítico según las observaciones independientes de cada ticker; antes ic_min 0.10)
   ic_completo: 0.30          # conf = min(1, IC / ic_completo)
   max_edad_modelo_dias: 28   # reusar .pt (4a) y best_config.json (4b) más nuevos que esto
   max_reentrenos_por_corrida: 3   # 4a: tope de reentrenos (~40 min c/u); los vencidos sin cupo usan el modelo anterior

@@ -18,9 +18,13 @@ from tests.test_adapters import cache_sintetico  # noqa: F401  (fixture)
 
 # ── 4a ────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("ic,conf", [(None, 0.0), (0.05, 0.0), (0.0999, 0.0), (0.10, 1 / 3), (0.15, 0.5), (0.45, 1.0)])
-def test_confianza(ic, conf):
-    assert forecast_daily.confianza(ic, 0.10, 0.30) == pytest.approx(conf)
+@pytest.mark.parametrize("ic,n_eff,conf", [
+    (None, 70.65, 0.0), (0.25, float("nan"), 0.0), (0.25, 2, 0.0),   # sin IC o sin observaciones
+    (0.23, 70.65, 0.0), (0.24, 70.65, 0.8),                           # IC crítico al 5% con 70,65: 0,234
+    (0.31, 38.8, 0.0), (0.32, 38.8, 1.0),                             # con 38,8 (CAAP): 0,317
+    (0.45, 70.65, 1.0)])
+def test_confianza(ic, n_eff, conf):
+    assert forecast_daily.confianza(ic, n_eff, 0.05, 0.30) == pytest.approx(conf)
 
 
 class FakeFD:
@@ -35,7 +39,7 @@ class FakeFD:
         return ohlcv
 
     @staticmethod
-    def meta(ic=0.2, p50=4.0):
+    def meta(ic=0.27, p50=4.0):
         return {"trained_at": datetime.now().isoformat(timespec="seconds"), "quantiles": [0.1, 0.5, 0.9],
                 "n_rows": 3700, "wf_metrics": {"wf_ic_mean": ic, "wf_coverage_mean": 0.78},
                 "forecast": {"from_date": "2025-02-24", "p10_pct": -6.0, "p50_pct": p50, "p90_pct": 12.0}}
@@ -87,7 +91,7 @@ def test_4a_entrena_si_no_hay_modelo_y_reusa_si_hay(cfg, cache_4a, monkeypatch):
     df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
     assert [l[0] for l in fake.llamadas] == ["entrenar"] and fake.llamadas[0][2] == "XLK"
     assert df.at["AAPL", "fuente"] == "entrenado" and not df.at["AAPL", "vencido"]
-    assert df.at["AAPL", "p50"] == pytest.approx(0.04) and df.at["AAPL", "conf"] == pytest.approx(0.2 / 0.3)
+    assert df.at["AAPL", "p50"] == pytest.approx(0.04) and df.at["AAPL", "conf"] == pytest.approx(0.27 / 0.3)
     assert df.at["AAPL", "q_lo"] == 0.1 and df.at["AAPL", "coverage"] == 0.78
 
     _metadata(cfg, "AAPL", dias=3)                                         # modelo de hace 3 días
@@ -95,7 +99,7 @@ def test_4a_entrena_si_no_hay_modelo_y_reusa_si_hay(cfg, cache_4a, monkeypatch):
     monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: fake)
     df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
     assert [l[0] for l in fake.llamadas] == ["reusar"]
-    assert df.at["AAPL", "fuente"] == "reusado" and df.at["AAPL", "conf"] == 0.0     # IC < 0,10
+    assert df.at["AAPL", "fuente"] == "reusado" and df.at["AAPL", "conf"] == 0.0     # IC no significativo
 
 
 def test_4a_vencido_sin_cupo_usa_el_anterior_y_queda_marcado(cfg, cache_4a, monkeypatch):
@@ -183,7 +187,7 @@ def test_4a_significancia_con_defaults_si_la_config_no_la_trae(cfg, cache_4a, mo
     df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
     assert list(df.reset_index().columns) == forecast_daily.COLUMNAS
     assert df.at["AAPL", "ic_p"] == pytest.approx(df.at["AAPL", "ic_p_ajustado"])          # una sola prueba
-    assert df.at["AAPL", "conf"] == pytest.approx(0.2 / 0.3)                              # conf no cambia
+    assert df.at["AAPL", "conf"] == pytest.approx(0.27 / 0.3)                             # IC ≥ crítico 0,23
 
 
 # ── 4b ────────────────────────────────────────────────────────────────────────
