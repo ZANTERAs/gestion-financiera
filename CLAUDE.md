@@ -156,7 +156,8 @@ pasan la valuación **ABBV, BP, CRM, CVX, TTE** (VIST salió del top 20 de heat)
 ```
 config/config.yaml     umbrales, pesos, topes, perfiles, ttl de caché, pares CCL, piso WACC
 config/universe.csv    cedear, underlying, ratio, sector, tipo, pais, ratio_verificado (142 filas: 138 CEDEAR + 4 locales)
-core/config.py         Config (frozen): raw, universo, ruta(), hash, underlying(); validar() de coherencia
+core/config.py         Config (frozen): raw, universo, ruta(), hash, hash_decisiones (sin prima_pais ni claves operativas, NO_DECISIONES: cuenta N), underlying(); validar()
+core/pruebas_multiples.py  Harvey & Liu (2015): t/p de Sharpe e IC, ajuste sidak/bonferroni/holm/bhy, haircut, umbral de retorno, Sharpe de Lo. Puro, sin I/O
 core/schemas.py        pandera: UNIVERSO, OHLCV, PRECIOS_USD, CCL, HEAT, VALUACION
 core/data.py           ÚNICO módulo con yfinance. descargar_* (red, caché con TTL) / cargar_* (sólo caché)
 core/fx.py             ccl_implicito() y a_usd()
@@ -175,7 +176,7 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
   sectoriales + `EURUSD=X`/`BRLUSD=X`), estados de los CEDEARs; sin `--fast` también horario 2y y earnings.
 - `runs/<fecha>/`: `run.json`, `prices_usd.parquet` (fecha × símbolo BYMA, USD, incluye `MERVAL`),
   `ccl.parquet`, `heat_scores.parquet`, `valuation.parquet`.
-- `run.json`: fecha, config, config_hash, commits de submodules, `excluidos {ticker: {etapa, motivo}}`.
+- `run.json`: fecha, config, config_hash, hash_decisiones (corridas viejas: calcularlo desde `config`), commits de submodules, `excluidos {ticker: {etapa, motivo}}`.
   **Cada etapa reemplaza sólo sus propias entradas** (`actualizar_run(run_dir, etapa=..., excluidos=...)`),
   y la etapa 2 lee sólo los excluidos de la etapa 1 → re-ejecución idempotente.
 

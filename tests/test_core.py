@@ -22,6 +22,31 @@ def test_config_real_es_valida():
     assert len(cfg.hash) == 12
 
 
+def _con(cfg, bloque: str, **cambios) -> config_mod.Config:
+    return config_mod.Config(raw={**cfg.raw, bloque: {**cfg[bloque], **cambios}}, universo=cfg.universo, raiz=cfg.raiz)
+
+
+def test_hash_decisiones_ignora_la_prima_pais(cfg):
+    """Dos configs que sólo difieren en la prima AR (incluido manual ↔ rava) son la misma prueba."""
+    def con_ar(ar: dict) -> config_mod.Config:
+        return _con(cfg, "valuacion", prima_pais={**cfg["valuacion"]["prima_pais"], "AR": ar})
+
+    manual = con_ar({"valor": 0.0588, "fecha": "2026-10-08", "fuente": "EMBI vía Ámbito", "vence_dias": 30})
+    rava = con_ar({"rava": "RIESGO PAIS", "vence_dias": 7, "valor": 0.0853, "fecha": "2026-11-10"})
+    assert manual.hash != rava.hash and manual.hash_decisiones == rava.hash_decisiones == cfg.hash_decisiones
+    assert manual.raw["valuacion"]["prima_pais"]["AR"]["valor"] == 0.0588          # no muta la config
+
+
+def test_hash_decisiones_ignora_claves_operativas(cfg):
+    otra = _con(cfg, "pronostico", procesos=cfg["pronostico"]["procesos"] + 1)
+    assert otra.hash != cfg.hash and otra.hash_decisiones == cfg.hash_decisiones
+
+
+def test_hash_decisiones_cuenta_las_decisiones(cfg):
+    otra = _con(cfg, "cartera", banda_sin_operacion=cfg["cartera"]["banda_sin_operacion"] + 0.01)
+    assert otra.hash_decisiones != cfg.hash_decisiones
+
+
 def test_config_rechaza_bloque_local_inviable(cfg):
     raw = {**cfg.raw, "cartera": {**cfg["cartera"], "bloque_local": {
         "peso_total": 0.40, "pesos": {"GGAL": 0.35, "PAMP": 0.30, "TXAR": 0.20, "LOMA": 0.15}}}}

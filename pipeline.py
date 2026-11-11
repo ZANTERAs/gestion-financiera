@@ -114,7 +114,7 @@ def etapa_0(cfg: Config, run_dir: Path, etapas: list[str] = ETAPAS) -> None:
     if {"5", "6"} & set(etapas) or "config_hash" not in run:
         cfg.universo.to_csv(run_dir / "universe.csv", index=False)   # la atribución lo usa la semana siguiente
         prev = corrida_anterior(run_dir, cfg)
-        actualizar_run(run_dir, fecha=run_dir.name, config=cfg.raw, **actual,
+        actualizar_run(run_dir, fecha=run_dir.name, config=cfg.raw, **actual, hash_decisiones=cfg.hash_decisiones,
                        corrida_anterior=str(prev) if prev else None)
     elif any(run.get(k) != v for k, v in actual.items()):
         log.warning("config o código distintos de los que armaron weights.csv: run.json conserva el registro "

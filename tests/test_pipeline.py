@@ -60,7 +60,7 @@ def test_etapa_1_arma_precios_en_usd(cfg, fake_yf):
     assert (px["MERVAL"].dropna() * 1000 / crudo["^MERV"]["Close"]).round(6).eq(1).all()
 
     run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-    assert run["config_hash"] == cfg.hash
+    assert run["config_hash"] == cfg.hash and run["hash_decisiones"] == cfg.hash_decisiones
     assert run["excluidos"]["ROTO"]["etapa"] == "1"
     assert "AAPL" not in run["excluidos"]
 
