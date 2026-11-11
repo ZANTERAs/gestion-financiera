@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import socket
 import sys
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -96,6 +97,7 @@ def cfg(tmp_path) -> config_mod.Config:
     raw = yaml.safe_load((RAIZ / "config" / "config.yaml").read_text(encoding="utf-8"))
     raw["rutas"] = {"cache": "cache", "runs": "runs", "universo": "universe.csv"}
     raw["ingesta"].update(mercado=["SPY"], etfs_sector=["XLK"], hilos=2)
+    raw["valuacion"]["prima_pais"]["AR"] = {"valor": 0.0852, "fecha": date.today().isoformat(), "fuente": "test"}  # sin Rava
     pd.DataFrame(
         [["AAPL", "AAPL", 20, None, "cedear", "US", "US", False, False, None, None],
          ["BAS", "BAS.DE", 10, "Europa", "cedear", "DE", "DE", False, False, None, None],

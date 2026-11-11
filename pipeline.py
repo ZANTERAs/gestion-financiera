@@ -123,6 +123,36 @@ def etapa_0(cfg: Config, run_dir: Path, etapas: list[str] = ETAPAS) -> None:
                                                {"etapas": etapas, "config": cfg.raw, **actual}])
 
 
+def completar_prima_ar(cfg: Config, run_dir: Path, ingesta: bool) -> None:
+    """Completa en `cfg` la prima AR con el último riesgo país de Rava (pb / 10.000), aunque sea intradiario.
+
+    Sólo si config.yaml trae `rava` y no trae `valor` (el valor manual gana). Si esta llamada no corre la
+    ingesta, usa la prima que registró la corrida en run.json, para no mezclar valores dentro de una misma
+    corrida; si no hay registro, la de la caché. Si el dato tiene más de `vence_dias`, la deja vacía y la
+    etapa 3 corta por prima sin valor.
+    """
+    ar = cfg["valuacion"]["prima_pais"].get("AR") or {}
+    if not ar.get("rava") or ar.get("valor") is not None:
+        return
+    ruta = run_dir / "run.json"
+    reg = json.loads(ruta.read_text(encoding="utf-8")).get("config", {}) if ruta.exists() else {}
+    previa = reg.get("valuacion", {}).get("prima_pais", {}).get("AR", {})
+    if not ingesta and previa.get("valor") is not None:
+        ar.update(valor=previa["valor"], fecha=previa.get("fecha"))
+        return
+    try:
+        rp = data.cargar_diario(ar["rava"].replace(" ", "_"), cfg.ruta("cache"))["Close"]
+    except FileNotFoundError:
+        log.warning("no hay riesgo país de Rava en la caché: la prima AR queda vacía")
+        return
+    fecha = rp.index.max().date()
+    if (date.today() - fecha).days > ar.get("vence_dias", 7):
+        log.warning("riesgo país de Rava al %s (> %s días): la prima AR queda vacía", fecha, ar.get("vence_dias", 7))
+        return
+    ar.update(valor=round(float(rp.iloc[-1]) / 10_000, 6), fecha=fecha.isoformat())
+    log.info("prima AR %.4f: riesgo país %.0f pb al %s (Rava)", ar["valor"], rp.iloc[-1], fecha)
+
+
 def config_de_corrida(cfg: Config, run_dir: Path) -> Config:
     """`cfg` con la config que registró run_dir/run.json (la que armó weights.csv). Las claves que esa
     corrida no tenía (código posterior) salen de `cfg`."""
@@ -219,6 +249,9 @@ def etapa_1(cfg: Config, run_dir: Path, fast: bool = False) -> None:
     # S&P dejó de calcular el MERVAL el 16/10/2026 (desde el 19/10 es el MSCI MERVAL) y Yahoo no lo sigue
     data.descargar_rava(ing["benchmark"], "MERVAL", cache, ttl["precios"])
     diarios.append(ing["benchmark"])
+    ar = cfg["valuacion"]["prima_pais"].get("AR") or {}
+    if ar.get("rava") and ar.get("valor") is None:      # la prima AR sale del riesgo país (completar_prima_ar)
+        data.descargar_rava(ar["rava"].replace(" ", "_"), ar["rava"], cache, ttl["precios"])
 
     log.info("estados contables de %d CEDEARs", len(cedears))
     fallos_estados = data.descargar_estados(cedears, cache, ttl["estados"], hilos)
@@ -455,12 +488,20 @@ def main(argv: list[str] | None = None) -> None:
     cfg = config_mod.cargar(a.config)
     run_dir = carpeta_corrida(cfg, a.fecha, a.fast)
     etapas = etapas_a_correr(a.only, a.desde, a.fast)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    def correr(e: str) -> None:
+        log.info("── etapa %s ──", e)
+        FUNCIONES[e](cfg, run_dir, **({"fast": a.fast} if e in ("1", "5", "6") else {}))
+
+    ingesta = etapas[0] == "1"
+    if ingesta:                 # baja el riesgo país, que tiene que estar en la config que registra la etapa 0
+        correr("1")
+    completar_prima_ar(cfg, run_dir, ingesta)
     etapa_0(cfg, run_dir, etapas)
     actualizar_run(run_dir, modo="fast (sin 4a/4b)" if a.fast else "completo")
-    for e in etapas:
-        log.info("── etapa %s ──", e)
-        kwargs = {"fast": a.fast} if e in ("1", "5", "6") else {}
-        FUNCIONES[e](cfg, run_dir, **kwargs)
+    for e in etapas[1:] if ingesta else etapas:
+        correr(e)
 
 
 if __name__ == "__main__":

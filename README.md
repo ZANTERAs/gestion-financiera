@@ -110,17 +110,21 @@ futuras de los títulos de `FUTURE_IMPROVEMENTS.md`: editar ahí, no en el códi
 
 - **`pais` es el país donde la empresa opera, no donde está constituida.** Ejemplos:
   VIST y CAAP → `AR` (constituidas en MX/LU, operan en Argentina); GLOB → `US` (sin prima AR).
-- Las primas se cargan en `config/config.yaml` con valor (decimales), fecha, fuente y vencimiento:
+- Las primas se cargan en `config/config.yaml` con valor (decimales), fecha, fuente y vencimiento,
+  salvo AR, que baja sola:
   ```yaml
   prima_pais:
-    AR: {valor: 0.0588, fecha: 2026-10-08, fuente: "JP Morgan EMBI, cierre diario vía Rava Bursátil", vence_dias: 30}
+    AR: {rava: "RIESGO PAIS", fuente: "JP Morgan EMBI vía Rava Bursátil, último valor disponible", vence_dias: 7}
     BR: {valor: 0.0213, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
   ```
   La etapa 3 **falla** si `valor` está vacío y **avisa** si `fecha` supera `vence_dias`.
 - **Fuentes, una por país y siempre la misma**, para que la serie sea comparable semana a semana:
-  - **AR:** EMBI de JP Morgan, cierre diario vía Rava Bursátil (histórico por fecha en
-    `rava.com/cotizaciones/historico/riesgo-pais/AAAA/MM/DD`); vence a los 30 días. Si el cierre del
-    día no está publicado, se usa el último disponible con su fecha real.
+  - **AR:** EMBI de JP Morgan vía Rava Bursátil. La etapa 1 baja el CSV del riesgo país
+    (`rava.com/perfil/descarga-historicos/RIESGO PAIS`) y la prima es el **último valor disponible**,
+    aunque sea intradiario, en pb / 10.000, con su fecha; queda en la config que registra `run.json`.
+    Las llamadas sin etapa 1 (`--from 3`, `--only 7`) usan la que registró la corrida. Si el dato
+    tiene más de `vence_dias` (7), la prima queda vacía y la etapa 3 corta. Para fijarla a mano,
+    cargar `valor` y `fecha`: el valor manual gana.
   - **BR, ZA, CN, TW, UY:** tabla de Damodaran (NYU Stern), columna "Adj. Default Spread",
     actualización 2026-01-05; vence a los 365 días (se publica una o dos veces por año).
   - **Mercados desarrollados** (US, CA, GB, IE, DE, FR, NL, CH, AU, JP, SE, NO): prima 0

@@ -3,11 +3,44 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from datetime import date
 
 import pandas as pd
 import pytest
 
 import pipeline
+from core import data
+
+
+def test_prima_ar_sale_del_riesgo_pais_de_rava(cfg, tmp_path):
+    """Prima AR = último riesgo país de Rava (pb / 10.000), aunque sea intradiario; sin ingesta, la registrada."""
+    primas = cfg["valuacion"]["prima_pais"]
+    auto = {"rava": "RIESGO PAIS", "vence_dias": 7}
+    hoy = pd.Timestamp(date.today())
+    rp = pd.DataFrame({c: [900.0, 852.0] for c in data.COLS_OHLCV}, index=[hoy - pd.Timedelta(days=1), hoy])
+    ruta = cfg.ruta("cache") / "diario" / "RIESGO_PAIS.parquet"
+    data._guardar(rp, ruta)
+    run_dir = tmp_path / "runs" / "x"
+    run_dir.mkdir(parents=True)
+
+    primas["AR"] = dict(auto)
+    pipeline.completar_prima_ar(cfg, run_dir, ingesta=True)
+    assert primas["AR"]["valor"] == 0.0852 and primas["AR"]["fecha"] == hoy.date().isoformat()
+
+    (run_dir / "run.json").write_text(json.dumps(
+        {"config": {"valuacion": {"prima_pais": {"AR": {"valor": 0.0853, "fecha": "2026-11-10"}}}}}))
+    primas["AR"] = dict(auto)
+    pipeline.completar_prima_ar(cfg, run_dir, ingesta=False)       # --from 3 / --only 7: la de la corrida
+    assert primas["AR"]["valor"] == 0.0853
+
+    primas["AR"] = {**auto, "valor": 0.07}
+    pipeline.completar_prima_ar(cfg, run_dir, ingesta=True)        # el valor manual gana
+    assert primas["AR"]["valor"] == 0.07
+
+    data._guardar(rp.set_axis(rp.index - pd.Timedelta(days=10)), ruta)
+    primas["AR"] = dict(auto)
+    pipeline.completar_prima_ar(cfg, run_dir, ingesta=True)        # dato viejo: vacía → la etapa 3 corta
+    assert "valor" not in primas["AR"]
 
 
 def test_etapa_1_arma_precios_en_usd(cfg, fake_yf):

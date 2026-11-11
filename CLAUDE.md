@@ -41,7 +41,12 @@ ahora es la corrida **con histéresis** (la oficial sin histéresis pasó a `run
   weights.csv idéntico; MERVAL +24,9%/año (antes +33,8%, plano desde el 16/10), benchmark +24,2%/año. Tests: 114.
   Descartados: indices-api (usuario) y PyOBD/BYMA Open Data (sin S&P MERVAL, ~2 años). Pendiente menor: en el
   gráfico de riesgo los rótulos de final de línea se pisan cuando dos series terminan cerca (MERVAL 1,98 / benchmark 1,94).
-- Prima AR 0,0852 (EMBI 11/11) cargada **después** de las re-corridas: el 11/11 se valuó con 0,0853.
+- **Prima AR automática desde Rava:** `config.yaml` AR = `{rava: "RIESGO PAIS", vence_dias: 7}`, sin `valor`. La etapa 1
+  baja el CSV del riesgo país y `pipeline.completar_prima_ar` pone el **último valor disponible, aunque sea
+  intradiario** (decisión del usuario) en la config **antes** de que la etapa 0 la registre (por eso, con etapa 1 en la
+  llamada, la 0 corre después de la 1). Sin etapa 1 (`--from 3`, `--only 7`) usa la que registró la corrida. Valor
+  manual en config gana; dato > 7 días → prima vacía → la etapa 3 corta. Ya no hay que cargar el EMBI a mano.
+  El 11/11 quedó valuado con 0,0853 (registrado). Tests: 115.
 - 4a: GLOB reentrenado IC 0,117 → 0,059 (< 0,10 → conf 0); VIST y SHEL también < 0,10. 7/10 con conf > 0.
 - vs 09/10: entra VIST (prima AR + código de valuación, mitad y mitad), sale ACN (código de valuación = PR #3), BP +1,0 pp
   y SUZB3 −1,2 pp (mercado); rotación 8,9%. Los 2 WARNING de prima AR 0,0588 del log salen de la atribución (reproduce la

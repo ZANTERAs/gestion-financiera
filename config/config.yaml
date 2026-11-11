@@ -39,7 +39,8 @@ valuacion:
     # valor en decimales; la etapa 3 avisa si fecha supera vence_dias (default 30) y falla si valor está vacío.
     # ojo YAML: citar claves como "NO" (Noruega), si no se leen como false
     # vence_dias: antigüedad máxima antes del warning (AR diario → 30; Damodaran 1-2 veces por año → 365)
-    AR: {valor: 0.0852, fecha: 2026-11-11, fuente: "JP Morgan EMBI, cierre diario vía Rava Bursátil", vence_dias: 30}
+    # AR: la etapa 1 baja el riesgo país de Rava (último valor disponible, aunque sea intradiario); con `valor` manda el manual
+    AR: {rava: "RIESGO PAIS", fuente: "JP Morgan EMBI vía Rava Bursátil, último valor disponible", vence_dias: 7}
     BR: {valor: 0.0213, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
     ZA: {valor: 0.0256, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
     CN: {valor: 0.0060, fecha: 2026-01-05, fuente: "Damodaran, Country Default Spreads (NYU Stern)", vence_dias: 365}
