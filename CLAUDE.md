@@ -12,7 +12,27 @@
 
 ---
 
-## 0. Próxima sesión: dónde quedamos (2026-10-09, segunda tanda)
+## 0. Próxima sesión: dónde quedamos (2026-11-11, corrida semanal)
+
+**2026-11-11 — corrida semanal completa** (`runs/2026-11-11/`, 16:18 → 18:34, 2 h 16 min, rc=0, lanzada por
+`corrida_semanal.bat`). Prima AR 0,0853 (EMBI 10/11, commit 81d363a). PR #3 mergeado ese día (16:16) → vendor/valuation
+`pipeline-api` c80d49a → monorepo 0f95298 (merge `ddm-recurrente`); la corrida ya lo usa. Referencia: `runs/2026-10-09/`
+ahora es la corrida **con histéresis** (la oficial sin histéresis pasó a `runs/2026-10-09-oficial/`) → pregunta resuelta.
+- Tiempos: 4a 54 min (reentrenó GLOB, MBG, ADBE; los otros 7 con modelo `vencido`); 4b 80 min (los 8 best_config.json
+  del 09/10 vencidos → autotune de todos, 25-45 min por ticker vs 7-9 en octubre). Misma carga que en octubre (mismas
+  ventanas y barras en `*_best_config.log`, que se van sumando); los workers usaron ~0,4 núcleos c/u en 4b vs ~2,7 en
+  4a, sin eventos de energía ni térmicos. Hipótesis sin confirmar: power throttling de Windows (Core Ultra 7 155U,
+  2 núcleos P) o temperatura.
+- Cartera: ADBE/GLOB/MBG 10% (tope; alerta upside > 100%), BP 9,57%, SHEL 7,31%, VIST 6,94%, SUZB3 6,27%, TTE 6,18%,
+  KGC 5,46%, CAAP 4,66%; Panel Líder 20%; liquidez 3,6%; Energy en el tope de 30%. Entrada escalonada: BP, SHEL, TTE,
+  CAAP. Vol 14,7%, dd −9,5% **salen de 84 ruedas, no de 3 años**: Yahoo devuelve `^MERV` sólo del 2026-07-17 al
+  2026-10-16 (la descarga pisó la caché completa) y `risk_r.preparar_precios` hace `dropna()`. Con 3 años, ~18,7%/−23,2%
+  (cálculo aproximado en Python, que reproduce el de R en la ventana corta) → dentro del perfil, weights.csv no cambia;
+  risk.json y report.pdf están mal.
+- 4a: GLOB reentrenado IC 0,117 → 0,059 (< 0,10 → conf 0); VIST y SHEL también < 0,10. 7/10 con conf > 0.
+- vs 09/10: entra VIST (prima AR + código de valuación, mitad y mitad), sale ACN (código de valuación = PR #3), BP +1,0 pp
+  y SUZB3 −1,2 pp (mercado); rotación 8,9%. Los 2 WARNING de prima AR 0,0588 del log salen de la atribución (reproduce la
+  config del 09/10): esperados.
 
 **2026-11-11 — auditoría (ponytail-audit) y arreglos 1-4:** (a) run.json conserva config, hash, commits,
 universo y corrida anterior salvo que la llamada corra la etapa 5 o 6 (las que arman weights.csv); otra
@@ -24,7 +44,6 @@ Verificado: `--only 7` sobre una copia de `2026-10-09-sin-histeresis` reproduce 
 Después, 5-7: `registro()` → dict `FUNCIONES` sin la rama muerta "etapa no implementada"; `_en_usd` (4a) usa
 `fx.a_usd` (no rellena hacia atrás; con la caché real MBG.DE y SUZB3.SA quedan idénticos); `call "%GF_PYTHON%"`
 con comillas en `corrida_semanal.bat`. Tests: 110 passed.
-Nada de esto cambió: PR #3, la corrida semanal (no hubo desde el 09/10) y la pregunta de la referencia.
 
 1. **Hecho y pusheado (main):** BK → subyacente BNY (cambio de ticker en NYSE 21/05/2026; CEDEAR sigue `BK`
    según la última tabla disponible, no confirmado en el listado oficial de BYMA); limitaciones del reporte leídas
@@ -35,30 +54,30 @@ Nada de esto cambió: PR #3, la corrida semanal (no hubo desde el 09/10) y la pr
    `scripts/corrida_semanal.bat` + instrucciones en el README (lo registra el usuario); FUTURE_IMPROVEMENTS
    (payout ≥ 30%, costos de transacción). `screening.top_n_pronostico` y `valuacion.upside_min` ya no existen
    (→ `cartera.top_n_entrada`, `cartera.entrada_upside_min`). Tests: 106 passed.
-2. **PR #3 (DDM sólo con dividendo recurrente: pagos en ≥ 2 de los últimos 3 años) — NO mergear hasta que el
-   usuario lo revise.** https://github.com/ZANTERAs/cedear-fundamental-analysis/pull/3 (rama
-   `fix/ddm-dividendo-recurrente`). Efecto sobre el 09/10: sólo CAAP (+21,6% → +55,8%, puesto 12 → 5) y PYPL
-   (+11,9% → +29,7%, 17 → 10); salen del top 10 TTE y EQNR. Integración en ramas LOCALES: vendor/valuation
-   `pipeline-api-recurrente` (1d937dd) y monorepo `ddm-recurrente` (nota "DDM: dividendo no recurrente";
-   96 tests en esa rama, antes de la histéresis: rebasear sobre main al integrar). Al aprobar: merge PR #3 →
-   `pipeline-api` ← `pipeline-api-recurrente` → push → monorepo: merge `ddm-recurrente` (resolver contra la
-   histéresis) → submodule en commit pusheado → pytest → push.
-3. **Re-corrida del 09/10 contra el 03/10** (sin pisar `runs/2026-10-09/`, que sigue siendo la corrida oficial
-   sin histéresis): `runs/2026-10-09-sin-histeresis/` (reproduce la oficial: entran VIST y EQNR, salen CAAP y
-   SHEL, rotación 13,65%) y `runs/2026-10-09-con-histeresis/` (se quedan las 10 del 03/10, 0 entradas/salidas,
-   2 cambios ≥ banda: CAAP 6,08 → 4,66, SUZB3 6,45 → 7,46; BP, KGC, ACN, TTE y SHEL quedan por la banda;
-   rotación 1,42%; vol 17,7%, dd −22,8%). **Pregunta abierta:** cuál toma como referencia la próxima semana
-   (hoy es `runs/2026-10-09/weights.csv`, la oficial sin histéresis).
-4. **Siguiente:** que el usuario revise PR #3 y registre la tarea semanal; corrida semanal del 2026-10-16
-   (cargar EMBI antes). Mejoras pendientes en FUTURE_IMPROVEMENTS.
+2. **PR #3 (DDM sólo con dividendo recurrente: pagos en ≥ 2 de los últimos 3 años) — mergeado el 2026-11-11**
+   https://github.com/ZANTERAs/cedear-fundamental-analysis/pull/3; integrado en vendor/valuation `pipeline-api`
+   c80d49a y monorepo main 0f95298. Efecto sobre el 09/10: sólo CAAP (+21,6% → +55,8%, puesto 12 → 5) y PYPL
+   (+11,9% → +29,7%, 17 → 10).
+3. **Re-corrida del 09/10 contra el 03/10:** `runs/2026-10-09-sin-histeresis/` (reproduce la oficial: entran VIST y
+   EQNR, salen CAAP y SHEL, rotación 13,65%) y la con histéresis, que **ahora está en `runs/2026-10-09/`** y es la
+   referencia (se quedan las 10 del 03/10, 0 entradas/salidas, 2 cambios ≥ banda: CAAP 6,08 → 4,66, SUZB3
+   6,45 → 7,46; BP, KGC, ACN, TTE y SHEL quedan por la banda; rotación 1,42%; vol 17,7%, dd −22,8%). La oficial
+   sin histéresis está en `runs/2026-10-09-oficial/`.
+4. **Siguiente:** confirmar si la tarea semanal está registrada en el Programador de tareas (el 11/11 no encontré
+   ninguna con nombre corrida/gestion/semanal/pipeline); **MERVAL** (indices-api descartado por el usuario): reconstruir
+   `^MERV` en ARS desde `runs/2026-10-09/` (MERVAL USD × CCL) + las 64 ruedas de Yahoo, protección en etapa 1 (no pisar
+   la caché con una descarga mucho más corta) y en etapa 6 (error si la ventana queda mucho más corta que
+   `anios_backtest`), re-correr 6-7 del 11/11; 4b: probar `powercfg /powerthrottling disable` para python y comparar;
+   próxima corrida semanal (cargar EMBI antes). Mejoras pendientes en FUTURE_IMPROVEMENTS.
 5. **Más adelante, en este orden:** PRs `pipeline-api` → main en los 5 repos; revisión del monorepo para hacerlo
    público (rutas personales, datos privados en config); walk-forward de punta a punta.
 
-Última corrida completa oficial: `runs/2026-10-09/` (sin histéresis). Anterior: `runs/2026-10-03/`.
+Última corrida completa: `runs/2026-11-11/` (con histéresis y PR #3). Anterior (referencia): `runs/2026-10-09/`
+(con histéresis).
 
 ### Corrida 2026-10-09 (primera semanal completa, antes de la histéresis)
 
-- `runs/2026-10-09/`, 32 min 27 s (4a 25 min entrenando VIST y EQNR, 4b 6 min). Prima AR 0,0588 (EMBI
+- `runs/2026-10-09-oficial/` (antes en `runs/2026-10-09/`), 32 min 27 s (4a 25 min entrenando VIST y EQNR, 4b 6 min). Prima AR 0,0588 (EMBI
   2026-10-08 vía Rava Bursátil). Cartera: ADBE/GLOB/MBG 10%, BP 8,35%, SUZB3 7,28%, ACN 6,80%, VIST 6,11%,
   TTE 5,94%, EQNR 5,72%, KGC 5,63%; Panel Líder 20%; liquidez 4,18%; vol 18,2%, dd −23,4%.
 - vs 03/10: salen SHEL (mercado: heat 74→62) y CAAP (DDM nuevo: un único pago de USD 0,908 el 2026-08-31 da
