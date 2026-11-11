@@ -118,6 +118,15 @@ def _spy(n: int = 400) -> pd.Series:
     return pd.Series(np.linspace(100, 120, n), index=pd.bdate_range("2023-01-02", periods=n))
 
 
+def test_preparar_precios_corta_si_una_serie_recorta_la_ventana():
+    """^MERV con 64 ruedas recortó el backtest de 3 años a 84 ruedas sin aviso (2026-11-11)."""
+    pesos = pd.DataFrame({"ticker": ["AAPL", "KO"], "peso": [0.5, 0.5]})
+    precios = _precios_usd(["AAPL", "KO"])
+    precios.iloc[:300, precios.columns.get_loc("MERVAL")] = np.nan
+    with pytest.raises(ValueError, match="MERVAL"):
+        risk_r.preparar_precios(pesos, precios, _spy(), 0.045, anios=1)
+
+
 def test_preparar_precios_liquidez_a_tasa_libre_y_ventana():
     pesos = pd.DataFrame({"ticker": ["AAPL", "KO", "LIQUIDEZ"], "peso": [0.4, 0.4, 0.2]})
     p = risk_r.preparar_precios(pesos, _precios_usd(["AAPL", "KO"]), _spy(), rf_anual=0.045, anios=1)

@@ -130,6 +130,11 @@ def _descargar_ohlcv(
             df = _limpiar_ohlcv(partes[t])
             if df.empty:
                 raise ValueError("sin datos")
+            # Yahoo a veces devuelve sólo unos meses (^MERV, 2026-11-11): no pisar la historia completa
+            previas = len(pd.read_parquet(ruta_de(t), columns=["Close"])) if ruta_de(t).exists() else 0
+            if len(df) < previas / 2:
+                log.warning("%s: la descarga trae %d filas y la caché %d; se conserva la caché", t, len(df), previas)
+                continue
             _guardar(df, ruta_de(t))
             if ruta_div is not None:
                 div = partes[t].reindex(columns=["Dividends"]).loc[df.index, "Dividends"]

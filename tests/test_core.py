@@ -133,6 +133,18 @@ def test_cache_vencida_se_vuelve_a_descargar(tmp_path, fake_yf):
     assert len(fake_yf.llamadas) == n + 1
 
 
+def test_descarga_mucho_mas_corta_no_pisa_la_cache(tmp_path, fake_yf):
+    """Yahoo devolvió ^MERV con 64 ruedas en vez de 15 años (2026-11-11): se conserva la caché."""
+    data.descargar_diario(["AAPL"], tmp_path, anios=1, ttl_horas=12)
+    completa = data.cargar_diario("AAPL", tmp_path)
+    fake_yf.precios["AAPL"] = fake_yf.precios["AAPL"].iloc[-20:]
+    ruta = tmp_path / "diario" / "AAPL.parquet"
+    viejo = time.time() - 13 * 3600
+    os.utime(ruta, (viejo, viejo))
+    assert data.descargar_diario(["AAPL"], tmp_path, anios=1, ttl_horas=12) == {}
+    pd.testing.assert_frame_equal(data.cargar_diario("AAPL", tmp_path), completa)
+
+
 def test_falla_pasajera_se_reintenta_una_vez(tmp_path, fake_yf):
     """Un rate limit pasajero no excluye al ticker (si es una posición, la vendería); uno permanente sí."""
     fake_yf.pasajeros = {"AAPL"}

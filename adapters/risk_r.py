@@ -29,11 +29,25 @@ def preparar_precios(pesos: pd.DataFrame, precios_usd: pd.DataFrame, global_: pd
     cartera). LIQUIDEZ rinde la tasa libre de riesgo: precio (1 + rf)^(k/252) en la rueda k,
     la misma tasa por rueda que usa R para el Sharpe. Los feriados distintos entre plazas
     se rellenan con el último precio; las fechas sin dato inicial se descartan.
+
+    Raises:
+        ValueError: si alguna serie empieza más de 10 días después que la ventana (la recortaría para todas).
     """
     activos = [t for t in pesos.ticker if t != LIQUIDEZ]
     desde = precios_usd.index.max() - pd.DateOffset(years=anios)
     p = precios_usd[activos + [MERVAL]].join(global_.rename(GLOBAL), how="left")
-    p = p.loc[p.index >= desde].ffill().dropna()
+    p = p.loc[p.index >= desde]
+    inicio = pd.to_datetime(p.apply(pd.Series.first_valid_index))
+    tarde = inicio[inicio.isna() | (inicio > p.index.min() + pd.Timedelta(days=10))]   # 10 días: feriados de una plaza
+    if not tarde.empty:
+        raise ValueError(f"recortan la ventana del backtest ({anios} años desde {p.index.min():%Y-%m-%d}): "
+                         f"{tarde.dt.strftime('%Y-%m-%d').fillna('sin datos').to_dict()}")
+    fin = pd.to_datetime(p.apply(pd.Series.last_valid_index))
+    viejas = fin[fin < p.index.max() - pd.Timedelta(days=7)]
+    if not viejas.empty:
+        log.warning("sin datos en la última semana, se rellenan con el último precio: %s",
+                    viejas.dt.strftime("%Y-%m-%d").to_dict())
+    p = p.ffill().dropna()
     if LIQUIDEZ in set(pesos.ticker):
         p.insert(len(activos), LIQUIDEZ, (1 + rf_anual) ** (np.arange(len(p)) / PERIODOS_ANIO))
     return p
