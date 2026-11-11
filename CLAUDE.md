@@ -33,6 +33,15 @@ ahora es la corrida **con histéresis** (la oficial sin histéresis pasó a `run
   9e-8) + las 64 de Yahoo → 2011-10-11 a 2026-10-16 (desde el 16/10, plano). Re-corridas etapa 1 (desde caché) y 6-7:
   weights.csv y cambios.csv idénticos; ventana 774 ruedas; cartera +10,8%/año, vol 18,7%, dd −23,4%, Sharpe 0,41;
   benchmark +25,9%/año, dd −21,5%; MERVAL +33,8%/año, vol 47,3%, dd −54,1%.
+- **MERVAL desde Rava (ad747ec):** S&P dejó de calcular el MERVAL el 16/10/2026; desde el 19/10 es el MSCI MERVAL
+  y Yahoo no lo sigue (no va a volver). `data.descargar_rava`: CSV público `rava.com/perfil/descarga-historicos/MERVAL`
+  (~5 años, sin login); decisión del usuario: Rava manda en 2021-2026 aunque en 33 ruedas difiera > 0,5% de Yahoo;
+  la historia previa y las 20 ruedas que le faltan a Rava salen de la caché a su escala (÷ 28,4895); filas de feriado
+  descartadas. Etiqueta del reporte: "MERVAL (S&P hasta 16/10/2026, MSCI desde 19/10)". Re-corridas etapa 1 y 6-7:
+  weights.csv idéntico; MERVAL +24,9%/año (antes +33,8%, plano desde el 16/10), benchmark +24,2%/año. Tests: 114.
+  Descartados: indices-api (usuario) y PyOBD/BYMA Open Data (sin S&P MERVAL, ~2 años). Pendiente menor: en el
+  gráfico de riesgo los rótulos de final de línea se pisan cuando dos series terminan cerca (MERVAL 1,98 / benchmark 1,94).
+- Prima AR 0,0852 (EMBI 11/11) cargada **después** de las re-corridas: el 11/11 se valuó con 0,0853.
 - 4a: GLOB reentrenado IC 0,117 → 0,059 (< 0,10 → conf 0); VIST y SHEL también < 0,10. 7/10 con conf > 0.
 - vs 09/10: entra VIST (prima AR + código de valuación, mitad y mitad), sale ACN (código de valuación = PR #3), BP +1,0 pp
   y SUZB3 −1,2 pp (mercado); rotación 8,9%. Los 2 WARNING de prima AR 0,0588 del log salen de la atribución (reproduce la
@@ -68,10 +77,7 @@ con comillas en `corrida_semanal.bat`. Tests: 110 passed.
    6,45 → 7,46; BP, KGC, ACN, TTE y SHEL quedan por la banda; rotación 1,42%; vol 17,7%, dd −22,8%). La oficial
    sin histéresis está en `runs/2026-10-09-oficial/`.
 4. **Siguiente:** confirmar si la tarea semanal está registrada en el Programador de tareas (el 11/11 no encontré
-   ninguna con nombre corrida/gestion/semanal/pipeline); **MERVAL:** si Yahoo sigue dando pocos meses, la caché se
-   conserva pero queda plana desde el 16/10 (warning en etapa 6) → falta una fuente para las ruedas nuevas (descartadas:
-   indices-api, por decisión del usuario; PyOBD/BYMA Open Data, que no tiene el S&P MERVAL y da ~2 años de historia);
-   4b: probar `powercfg /powerthrottling disable` para python y comparar; próxima corrida semanal (cargar EMBI antes). Mejoras pendientes en FUTURE_IMPROVEMENTS.
+   ninguna con nombre corrida/gestion/semanal/pipeline); 4b: probar `powercfg /powerthrottling disable` para python y comparar; próxima corrida semanal (cargar EMBI antes). Mejoras pendientes en FUTURE_IMPROVEMENTS.
 5. **Más adelante, en este orden:** PRs `pipeline-api` → main en los 5 repos; revisión del monorepo para hacerlo
    público (rutas personales, datos privados en config); walk-forward de punta a punta.
 
