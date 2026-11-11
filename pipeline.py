@@ -414,9 +414,8 @@ def _excluidos(run_dir: Path, etapa: str) -> dict[str, dict]:
 
 # ── CLI ───────────────────────────────────────────────────────────────────────
 
-def registro() -> dict[str, Callable[..., None]]:
-    """Etapa → función. Las etapas pendientes todavía no están registradas."""
-    return {"1": etapa_1, "2": etapa_2, "3": etapa_3, "4a": etapa_4a, "4b": etapa_4b, "5": etapa_5, "6": etapa_6, "7": etapa_7}
+FUNCIONES: dict[str, Callable[..., None]] = {"1": etapa_1, "2": etapa_2, "3": etapa_3, "4a": etapa_4a, "4b": etapa_4b,
+                                              "5": etapa_5, "6": etapa_6, "7": etapa_7}
 
 
 def etapas_a_correr(only: str | None, desde: str | None, fast: bool) -> list[str]:
@@ -455,14 +454,10 @@ def main(argv: list[str] | None = None) -> None:
     etapas = etapas_a_correr(a.only, a.desde, a.fast)
     etapa_0(cfg, run_dir, etapas)
     actualizar_run(run_dir, modo="fast (sin 4a/4b)" if a.fast else "completo")
-    funcs = registro()
     for e in etapas:
-        if e not in funcs:
-            log.warning("etapa %s todavía no implementada, se saltea", e)
-            continue
         log.info("── etapa %s ──", e)
         kwargs = {"fast": a.fast} if e in ("1", "5", "6") else {}
-        funcs[e](cfg, run_dir, **kwargs)
+        FUNCIONES[e](cfg, run_dir, **kwargs)
 
 
 if __name__ == "__main__":

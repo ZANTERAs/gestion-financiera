@@ -10,7 +10,7 @@ if not exist "runs\%FECHA%" mkdir "runs\%FECHA%"
 set "LOG=runs\%FECHA%\pipeline.log"
 set "PYTHONIOENCODING=utf-8"
 echo inicio %DATE% %TIME% > "%LOG%"
-call %GF_PYTHON% -u pipeline.py --fecha %FECHA% >> "%LOG%" 2>&1
+call "%GF_PYTHON%" -u pipeline.py --fecha %FECHA% >> "%LOG%" 2>&1
 set "RC=%ERRORLEVEL%"
 echo fin %DATE% %TIME% rc=%RC% >> "%LOG%"
 exit /b %RC%

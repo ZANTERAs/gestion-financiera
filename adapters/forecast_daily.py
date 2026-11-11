@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from adapters import importar_vendor
-from core import data
+from core import data, fx
 from core.config import Config
 
 log = logging.getLogger(__name__)
@@ -56,14 +56,17 @@ def confianza(ic: float | None, ic_min: float, ic_completo: float) -> float:
 
 
 def _en_usd(ohlcv: pd.DataFrame, moneda: str, cache: Path) -> pd.DataFrame:
-    """Precios del subyacente a USD (el inversor del CEDEAR gana el retorno en USD). Volumen sin tocar."""
+    """Precios del subyacente a USD (el inversor del CEDEAR gana el retorno en USD). Volumen sin tocar.
+
+    Misma conversión que la etapa 1 (`fx.a_usd`: el tipo de cambio se arrastra hacia adelante, nunca
+    hacia atrás); las ruedas anteriores al primer dato de tipo de cambio se descartan.
+    """
     if moneda == "USD":
         return ohlcv
-    fx = data.cargar_diario(f"{moneda}USD=X", cache)["Close"].reindex(ohlcv.index).ffill().bfill()
+    precios = ["Open", "High", "Low", "Close"]
     out = ohlcv.copy()
-    for c in ("Open", "High", "Low", "Close"):
-        out[c] = out[c] * fx
-    return out
+    out[precios] = fx.a_usd(ohlcv[precios], data.cargar_diario(f"{moneda}USD=X", cache)["Close"], divide=False)
+    return out.dropna(subset=["Close"])
 
 
 def features(ticker: str, cfg: Config, sector: str) -> tuple[pd.DataFrame, str]:

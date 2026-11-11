@@ -80,7 +80,7 @@ def test_etapas_a_correr(only, desde, fast, esperado):
 
 def test_fast_y_completa_escriben_en_carpetas_distintas(cfg, monkeypatch):
     vistos = []
-    monkeypatch.setattr(pipeline, "registro", lambda: {"5": lambda c, rd, **k: vistos.append((rd, k))})
+    monkeypatch.setattr(pipeline, "FUNCIONES", {"5": lambda c, rd, **k: vistos.append((rd, k))})
     monkeypatch.setattr(pipeline, "commits_submodules", lambda raiz: {})
     monkeypatch.setattr(pipeline.config_mod, "cargar", lambda ruta: cfg)
     pipeline.main(["--only", "5", "--fecha", "2026-01-02"])

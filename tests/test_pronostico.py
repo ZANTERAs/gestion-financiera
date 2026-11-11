@@ -123,6 +123,17 @@ def test_4a_pronostica_en_usd(cfg, cache_4a, monkeypatch):
     assert fake.cierres["BAS.DE"] == pytest.approx(eur * 1.1)                          # EURUSD = 1,1
 
 
+def test_4a_en_usd_no_usa_tipo_de_cambio_futuro(cache_4a):
+    """Las ruedas anteriores al primer EURUSD se descartan: no se convierten con un tipo de cambio posterior."""
+    tasa = data.cargar_diario("EURUSD=X", cache_4a)
+    data._guardar(tasa.iloc[5:], cache_4a / "diario" / "EURUSD=X.parquet")
+    precios = data.cargar_diario("BAS.DE", cache_4a)
+    usd = forecast_daily._en_usd(precios, "EUR", cache_4a)
+    assert usd.index[0] == tasa.index[5] and len(usd) == len(precios) - 5
+    assert (usd.Close / precios.Close.loc[usd.index]).round(9).eq(1.1).all()
+    assert usd.Volume.equals(precios.Volume.loc[usd.index])                            # volumen sin tocar
+
+
 def test_4a_error_en_un_ticker_no_corta(cfg, cache_4a, monkeypatch):
     monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: FakeFD(falla=True))
     df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")

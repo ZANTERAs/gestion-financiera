@@ -21,8 +21,9 @@ universo y corrida anterior salvo que la llamada corra la etapa 5 o 6 (las que a
 de su config × factor^vueltas (antes eran los de hoy para todos y un cambio de `tope_activo`/`tope_sector`
 caía entero en "mercado"). (c) Descargas: un reintento de lo que falla (`data.PAUSA_REINTENTO` = 10 s).
 Verificado: `--only 7` sobre una copia de `2026-10-09-sin-histeresis` reproduce su cambios.csv exacto.
-Tests: 109 passed. Hallazgos no pedidos: rama "etapa no implementada" muerta en `main`, `_en_usd` (4a)
-duplica `fx.a_usd` y rellena hacia atrás, `call %GF_PYTHON%` sin comillas en `corrida_semanal.bat`.
+Después, 5-7: `registro()` → dict `FUNCIONES` sin la rama muerta "etapa no implementada"; `_en_usd` (4a) usa
+`fx.a_usd` (no rellena hacia atrás; con la caché real MBG.DE y SUZB3.SA quedan idénticos); `call "%GF_PYTHON%"`
+con comillas en `corrida_semanal.bat`. Tests: 110 passed.
 Nada de esto cambió: PR #3, la corrida semanal (no hubo desde el 09/10) y la pregunta de la referencia.
 
 1. **Hecho y pusheado (main):** BK → subyacente BNY (cambio de ticker en NYSE 21/05/2026; CEDEAR sigue `BK`
