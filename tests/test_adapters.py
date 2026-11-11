@@ -153,11 +153,12 @@ def _con_info(cfg, und: str, **extra) -> None:
     data._guardar({**data.cargar_info(und, c), **extra}, c / "info" / f"{und}.json")
 
 
-def _con_dividendos(cfg, und: str, monto: float) -> None:
-    """Un pago de `monto` un mes antes del último precio (dentro de los 12 meses del DDM)."""
+def _con_dividendos(cfg, und: str, monto: float, anios: int = 2) -> None:
+    """Un pago anual de `monto` un mes antes del último precio, repetido `anios` años (2 = recurrente)."""
     c = cfg.ruta("cache")
-    fecha = data.cargar_diario(und, c).index.max() - pd.Timedelta(days=30)
-    data._guardar(pd.DataFrame({"Dividends": [monto]}, index=pd.DatetimeIndex([fecha])), c / "dividendos" / f"{und}.parquet")
+    ultimo = data.cargar_diario(und, c).index.max()
+    fechas = pd.DatetimeIndex([ultimo - pd.Timedelta(days=30 + 365 * k) for k in range(anios)])
+    data._guardar(pd.DataFrame({"Dividends": monto}, index=fechas), c / "dividendos" / f"{und}.parquet")
 
 
 def test_ddm_usa_los_dividendos_pagados_de_la_cache(cfg, cache_sintetico):
@@ -165,6 +166,14 @@ def test_ddm_usa_los_dividendos_pagados_de_la_cache(cfg, cache_sintetico):
     assert valuation.valuar_uno("AAPL", cfg)["ddm"] is None
     _con_dividendos(cfg, "AAPL", 4.0)
     assert valuation.valuar_uno("AAPL", cfg)["ddm"] > 0
+
+
+def test_ddm_no_recurrente_queda_en_na_con_nota(cfg, cache_sintetico):
+    _con_dividendos(cfg, "AAPL", 4.0, anios=1)              # pago único, como CAAP
+    fila = valuation.valuar_uno("AAPL", cfg)
+    assert fila["ddm"] is None and fila["nota_modelos"] == "DDM: dividendo no recurrente"
+    fin = valuation.valuar_uno("AAPL", cfg, industria="Banks - Regional")
+    assert fin["nota_modelos"] == "DCF y EV/EBITDA: no aplica a financieras; DDM: dividendo no recurrente"
 
 
 def test_ddm_no_depende_del_dia_en_que_se_corre(cfg, cache_sintetico, monkeypatch):
@@ -177,7 +186,8 @@ def test_ddm_no_depende_del_dia_en_que_se_corre(cfg, cache_sintetico, monkeypatc
     diario.index = pd.bdate_range(end="2026-10-02", periods=len(diario))
     data._guardar(diario, c / "diario" / "AAPL.parquet")
     # con as_of = hoy + 1 mes el pago del 2025-10-20 saldría de la ventana de 12 meses
-    pagos = pd.DatetimeIndex(["2025-10-20", "2026-01-20", "2026-04-20", "2026-07-20"])
+    pagos = pd.DatetimeIndex(["2024-10-20", "2025-01-20", "2025-04-20", "2025-07-20",       # año previo: recurrente
+                              "2025-10-20", "2026-01-20", "2026-04-20", "2026-07-20"])
     data._guardar(pd.DataFrame({"Dividends": 1.0}, index=pagos), c / "dividendos" / "AAPL.parquet")
     monkeypatch.setattr(pipeline, "commits_submodules", lambda raiz: {})
     monkeypatch.setattr(pipeline.config_mod, "cargar", lambda ruta: cfg)

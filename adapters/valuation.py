@@ -63,6 +63,7 @@ def wacc_a_usar(fa, info: dict, pais: str, primas: dict[str, float], wacc_min: f
 # Excepciones por ticker en config `valuacion.financieras_extra` (AXP, 2026-10-09).
 INDUSTRIAS_FINANCIERAS = ("Banks - ", "Insurance - ", "Capital Markets")
 NOTA_FINANCIERAS = "DCF y EV/EBITDA: no aplica a financieras"
+NOTA_DDM_NO_RECURRENTE = "DDM: dividendo no recurrente"
 
 
 def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
@@ -97,9 +98,12 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
     g_usado = min(v_cfg["crecimiento"], wacc_usado - v_cfg["crecimiento_margen"])
     as_of = data.cargar_diario(und, cache).index.max().normalize()
     # DDM con el dividendo pagado en los 12 meses previos a as_of (por ADR, moneda del precio).
+    dividendos = data.cargar_dividendos(und, cache)
     v = fa.valuate(info=info, cashflow=None if dcf_fuera or financiera else cashflow, financials=financials,
                    growth_rate=g_usado, wacc=wacc_usado, years=v_cfg["anios"], include_mc=True,
-                   n_sims=v_cfg["simulaciones"], dividends=data.cargar_dividendos(und, cache), as_of=as_of.date())
+                   n_sims=v_cfg["simulaciones"], dividends=dividendos, as_of=as_of.date())
+    # El repo deja el DDM en N/A si hubo pagos en menos de 2 de los últimos 3 años (pago único o pagador nuevo).
+    no_recurrente = 0 < fa.paying_years(dividendos, as_of.date()) < fa.DDM_MIN_PAYING_YEARS
     precio, mc = v["current_price"], v["mc"]
     ev = None if financiera else v["ev_val"]
     # Mismo criterio que el composite del repo: un modelo vale si dio un número positivo.
@@ -122,8 +126,10 @@ def valuar_uno(ticker: str, cfg: Config, primas: dict[str, float] | None = None,
         # Sin Monte Carlo (DCF no aplicable) P se imputa neutra (0,5) y queda marcada.
         "p_subvaluada": float(np.mean(mc["iv"] > precio)) if mc and precio else 0.5,
         "p_imputada": not (mc and precio),
-        "nota_modelos": f"{NOTA_FINANCIERAS} ({motivo_extra})" if motivo_extra else NOTA_FINANCIERAS if financiera else
-                        ("DCF: WACC demasiado cerca del crecimiento terminal" if dcf_fuera else ""),
+        "nota_modelos": "; ".join(n for n in [
+            f"{NOTA_FINANCIERAS} ({motivo_extra})" if motivo_extra else NOTA_FINANCIERAS if financiera else
+            ("DCF: WACC demasiado cerca del crecimiento terminal" if dcf_fuera else ""),
+            NOTA_DDM_NO_RECURRENTE if no_recurrente else ""] if n),
     }
 
     moneda, moneda_estados = info.get("currency") or "USD", info.get("financialCurrency")
