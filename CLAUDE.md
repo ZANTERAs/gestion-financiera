@@ -82,7 +82,7 @@ con comillas en `corrida_semanal.bat`. Tests: 110 passed.
    6,45 → 7,46; BP, KGC, ACN, TTE y SHEL quedan por la banda; rotación 1,42%; vol 17,7%, dd −22,8%). La oficial
    sin histéresis está en `runs/2026-10-09-oficial/`.
 4. **Siguiente:** confirmar si la tarea semanal está registrada en el Programador de tareas (el 11/11 no encontré
-   ninguna con nombre corrida/gestion/semanal/pipeline); 4b: probar `powercfg /powerthrottling disable` para python y comparar; próxima corrida semanal (cargar EMBI antes). Mejoras pendientes en FUTURE_IMPROVEMENTS.
+   ninguna con nombre corrida/gestion/semanal/pipeline); 4b: probar `powercfg /powerthrottling disable` para python y comparar; próxima corrida semanal (el EMBI ya baja solo). Mejoras pendientes en FUTURE_IMPROVEMENTS.
 5. **Más adelante, en este orden:** PRs `pipeline-api` → main en los 5 repos; revisión del monorepo para hacerlo
    público (rutas personales, datos privados en config); walk-forward de punta a punta.
 
