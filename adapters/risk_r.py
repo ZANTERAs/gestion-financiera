@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from core import data
+from core import pruebas_multiples as pm
 from core.config import RAIZ, Config
 
 log = logging.getLogger(__name__)
@@ -19,6 +20,34 @@ LIQUIDEZ = "LIQUIDEZ"
 MERVAL = "MERVAL"
 GLOBAL = "GLOBAL"
 PERIODOS_ANIO = 252     # mismo factor que R (PERIODOS_ANIO en config.R)
+SERIES_EQUITY = ("Cartera", "Benchmark", MERVAL)
+
+
+def significancia(riesgo: dict, anios: int, n_pruebas: int, alfa: float = 0.05) -> dict:
+    """¿El Sharpe de cada curva de equity de R se distingue de la suerte? (Harvey & Liu, 2015).
+
+    Retornos diarios en exceso de la tasa libre de riesgo (la misma tasa por rueda que usa R). t, p simple y
+    haircut (Šidák con `n_pruebas` = configs distintas probadas) salen del Sharpe iid, el mismo que reporta R;
+    el de Lo (2002) corrige por autocorrelación y queda informativo. `umbral_anual` es el exceso de retorno
+    medio anual mínimo para ser significativo al `alfa` con `anios` de historia y la volatilidad de la serie:
+    con una sola prueba y, en `umbral_anual_n`, contando las `n_pruebas` (Bonferroni, tabla 2 del paper).
+    """
+    eq = pd.DataFrame(riesgo["equity"]).set_index("fecha")
+    rf = (1 + riesgo["rf_anual"]) ** (1 / PERIODOS_ANIO) - 1
+    n_umbral = anios * PERIODOS_ANIO
+    series = {}
+    for s in SERIES_EQUITY:
+        exceso = eq[s].pct_change().dropna() - rf
+        lo = pm.sharpe_lo(exceso, PERIODOS_ANIO)
+        h = pm.haircut_sharpe(lo["sharpe_iid"], lo["n_obs"], n_pruebas, PERIODOS_ANIO)
+        vol = float(exceso.std(ddof=1) * np.sqrt(PERIODOS_ANIO))
+        umbral = lambda n: PERIODOS_ANIO * pm.umbral_retorno(vol, n_umbral, n, alfa, PERIODOS_ANIO)
+        series[s] = {"sharpe_iid": lo["sharpe_iid"], "sharpe_lo": lo["sharpe_lo"], "n_obs": lo["n_obs"],
+                     **{k: h[k] for k in ("t", "p_simple", "p_ajustado", "sharpe_ajustado", "haircut")},
+                     "exceso_anual": float(exceso.mean() * PERIODOS_ANIO), "vol_anual": vol,
+                     "umbral_anual": umbral(1), "umbral_anual_n": umbral(n_pruebas)}
+    return {"metodo": "Harvey y Liu (2015), Backtesting: haircut Šidák, umbral Bonferroni",
+            "n_pruebas": n_pruebas, "alfa": alfa, "anios_umbral": anios, "series": series}
 
 
 def preparar_precios(pesos: pd.DataFrame, precios_usd: pd.DataFrame, global_: pd.Series,

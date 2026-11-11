@@ -260,6 +260,11 @@ como posible cambio de ticker (casos: GOLD → B, BK → BNY).**
 
 - **Backtest:** mide el riesgo de las posiciones actuales, no el desempeño de la estrategia; en un
   filtro de valor el sesgo de selección va en contra.
+- **Pruebas múltiples (Harvey y Liu, 2015):** los p-valores suponen retornos independientes (el Sharpe
+  de Lo, que corrige la autocorrelación, es informativo) y N cuenta sólo las configuraciones distintas
+  que quedaron registradas en `runs/` (`hash_decisiones`), no lo que se probó fuera del pipeline: el
+  ajuste es un piso. Para el IC, las observaciones independientes salen de dividir las del
+  walk-forward por el horizonte, porque los retornos a 20 ruedas se superponen.
 - **Bandas del pronóstico 20d:** en el walk-forward cubren menos que lo nominal; se muestran siempre
   con su cobertura histórica.
 - **P(subvaluada):** sale del Monte Carlo del DCF solo (no de los demás modelos); sin DCF se imputa 0,5.

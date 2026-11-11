@@ -10,6 +10,7 @@ import pytest
 
 import pipeline
 from core import data
+from core.config import Config
 
 
 def test_prima_ar_sale_del_riesgo_pais_de_rava(cfg, tmp_path):
@@ -85,6 +86,26 @@ def test_etapa_1_es_idempotente(cfg, fake_yf):
     pd.testing.assert_frame_equal(primera, pd.read_parquet(run_dir / "prices_usd.parquet"))
     # la 2ª corrida sólo reintenta lo que falló (ROTO), el resto sale de caché
     assert all("ROTO" in str(c) for c in fake_yf.llamadas[n:])
+
+
+def test_n_pruebas_cuenta_decisiones_distintas(cfg):
+    """N = hash_decisiones distintos en runs/ (las corridas viejas, desde su config) más la corrida actual."""
+    def corrida(d, raw: dict, registrar: bool = True) -> None:
+        d.mkdir(parents=True)
+        run = {"config": raw}
+        if registrar:
+            run["hash_decisiones"] = Config(raw=raw, universo=cfg.universo, raiz=cfg.raiz).hash_decisiones
+        (d / "run.json").write_text(json.dumps(run, default=str), encoding="utf-8")
+
+    raiz = cfg.ruta("runs")
+    otra_prima = {**cfg.raw, "valuacion": {**cfg["valuacion"], "prima_pais": {"AR": {"valor": 0.09}}}}
+    corrida(raiz / "2026-10-01", cfg.raw, registrar=False)             # vieja: sin hash_decisiones
+    corrida(raiz / "2026-10-08", otra_prima)                           # sólo cambia la prima: la misma prueba
+    corrida(raiz / "2026-10-15", {**cfg.raw, "cartera": {**cfg["cartera"], "banda_sin_operacion": 0.02}})
+    (raiz / "vacia").mkdir()                                           # sin run.json: no cuenta
+    assert pipeline.n_pruebas(cfg, raiz / "2026-10-15") == 2
+    corrida(cfg.raiz / "copia" / "2026-10-22", {**cfg.raw, "riesgo": {**cfg["riesgo"], "anios_backtest": 5}})
+    assert pipeline.n_pruebas(cfg, cfg.raiz / "copia" / "2026-10-22") == 3      # una corrida fuera de runs/ suma
 
 
 def test_reejecucion_parcial_no_pisa_el_registro(cfg):

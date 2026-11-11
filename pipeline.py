@@ -83,6 +83,25 @@ def corrida_anterior(run_dir: Path, cfg: Config) -> Path | None:
     return max(previas, default=None)
 
 
+def hash_decisiones_de(run_dir: Path, cfg: Config) -> str | None:
+    """hash_decisiones de una corrida: el de run.json o, en las viejas, calculado desde su config registrada
+    y su universe.csv (sin universe.csv, el universo de hoy). None si la carpeta no tiene registro."""
+    ruta = run_dir / "run.json"
+    run = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+    if run.get("hash_decisiones") or "config" not in run:
+        return run.get("hash_decisiones")
+    u = run_dir / "universe.csv"
+    universo = pd.read_csv(u) if u.exists() else cfg.universo
+    return Config(raw=run["config"], universo=universo, raiz=cfg.raiz).hash_decisiones
+
+
+def n_pruebas(cfg: Config, run_dir: Path) -> int:
+    """N de Harvey & Liu: configs distintas (`hash_decisiones`) entre las corridas de runs/ y ésta."""
+    raiz = cfg.ruta("runs")
+    dirs = {d for d in raiz.iterdir() if d.is_dir()} if raiz.exists() else set()
+    return len({h for d in dirs | {run_dir} if (h := hash_decisiones_de(d, cfg))}) or 1
+
+
 def pesos_anteriores(run_dir: Path) -> pd.DataFrame | None:
     """weights.csv de la corrida anterior que registró la etapa 0 (run.json: corrida_anterior)."""
     ruta = run_dir / "run.json"
@@ -423,7 +442,11 @@ def etapa_6(cfg: Config, run_dir: Path, fast: bool = False) -> None:
         log.warning("la cartera sigue fuera del perfil %s tras %d vueltas", r["perfil"], r["max_iteraciones"])
 
     pesos.to_csv(run_dir / "weights.csv", index=False, float_format="%.10g")
-    riesgo.update(perfil={"nombre": r["perfil"], **perfil}, dentro_del_perfil=dentro, iteraciones=iteraciones)
+    riesgo.update(perfil={"nombre": r["perfil"], **perfil}, dentro_del_perfil=dentro, iteraciones=iteraciones,
+                  significancia=risk_r.significancia(riesgo, r["anios_backtest"], n_pruebas(cfg, run_dir)))
+    c = riesgo["significancia"]["series"]["Cartera"]
+    log.info("significancia: cartera Sharpe %.2f (t %.2f, p %.2f; ajustado por %d configs %.2f)", c["sharpe_iid"],
+             c["t"], c["p_simple"], riesgo["significancia"]["n_pruebas"], c["sharpe_ajustado"])
     (run_dir / "risk.json").write_text(json.dumps(riesgo, indent=2, ensure_ascii=False), encoding="utf-8")
     liq = pesos.set_index("ticker").loc[build.LIQUIDEZ]
     actualizar_run(run_dir, liquidez={"peso": float(liq.peso), "motivo": liq.motivo},

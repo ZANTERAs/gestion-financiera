@@ -26,6 +26,7 @@ from reportlab.pdfbase.ttfonts import TTFont  # noqa: E402
 from reportlab.platypus import (Image, KeepTogether, LongTable, PageBreak, Paragraph,  # noqa: E402
                                 SimpleDocTemplate, Spacer, Table, TableStyle)
 
+from adapters.forecast_daily import SIGNIFICANCIA  # noqa: E402
 from core import schemas  # noqa: E402
 from core.config import Config  # noqa: E402
 
@@ -387,6 +388,20 @@ def regla_conf(cfg: Config) -> str:
     return f"conf = min(1, IC / {num(p['ic_completo'])}), y {corte}."
 
 
+def _si_no(x) -> str:
+    return "—" if x is None or pd.isna(x) else ("Sí" if x else "No")
+
+
+def nota_significancia(fc: pd.DataFrame, cfg: Config) -> str:
+    """Cómo leer p ajust. y Signif. de 4a; vacío en corridas anteriores a esas columnas."""
+    if "ic_p_ajustado" not in fc.columns:
+        return ""
+    s = {**SIGNIFICANCIA, **cfg["pronostico"].get("significancia", {})}
+    return (f"<b>p ajust.</b>: probabilidad de ver un IC así por azar, corregida porque se pronosticaron "
+            f"{int(fc.ic_p.notna().sum())} tickers a la vez ({s['metodo'].upper()}); <b>Signif.</b>: p ajust. ≤ "
+            f"{pct(s['alfa'], 0)} e IC positivo (informativo, no cambia conf). ")
+
+
 def seccion_tickers(d: dict, cfg: Config, est: Estilos) -> list:
     w, val, heat, fc, tm = d["pesos"], d["val"].set_index("ticker"), d["heat"].set_index("ticker"), d["fc"], d["tm"]
     tickers = w[w.bloque == "cedear"].ticker.tolist()
@@ -394,8 +409,8 @@ def seccion_tickers(d: dict, cfg: Config, est: Estilos) -> list:
     tm = tm.set_index("ticker") if tm is not None else pd.DataFrame(index=tickers)
     v_filas = [["Ticker", "Precio", "DCF", "Graham", "EV/EBITDA", "DDM", "Mediana", "N.º mod.", "Upside",
                 "P(subvaluada)", "WACC", "g", "Heat"]]
-    p_filas = [["Ticker", "IC (WF)", "conf", "P50 20d", "Banda 20d y cobertura histórica", "Modelo 4a",
-                "Timing 1 sem: score / P50", "Entrada esc."]]
+    p_filas = [["Ticker", "IC (WF)", "p ajust.", "Signif.", "conf", "P50 20d", "Banda 20d y cobertura histórica",
+                "Modelo 4a", "Timing 1 sem: score / P50", "Entrada esc."]]
     for t in tickers:
         v = val.loc[t]
         p_sub = prob(v.p_subvaluada) + (" (imputada)" if v.p_imputada else "")
@@ -411,11 +426,13 @@ def seccion_tickers(d: dict, cfg: Config, est: Estilos) -> list:
             modelo = f.get("fuente", "")
             if bool(f.get("vencido", False)):
                 modelo = f"<b>{modelo}</b>"
-            p_filas.append([_b(t, est), num(f.ic, 3), num(f.conf, 2), pct(f.p50, 1, True), banda, modelo,
-                            _timing(tm, t), "Sí" if str(w.set_index("ticker").at[t, "entrada_escalonada"]) == "True" else ""])
+            p_filas.append([_b(t, est), num(f.ic, 3), num(f.get("ic_p_ajustado"), 2), _si_no(f.get("ic_significativo")),
+                            num(f.conf, 2),
+                            pct(f.p50, 1, True), banda, modelo, _timing(tm, t),
+                            "Sí" if str(w.set_index("ticker").at[t, "entrada_escalonada"]) == "True" else ""])
         else:
             motivo = fc.loc[t].get("motivo", "sin pronóstico") if t in fc.index else "sin pronóstico (--fast)"
-            p_filas.append([_b(t, est), "—", "0", "—", motivo, "", _timing(tm, t), ""])
+            p_filas.append([_b(t, est), "—", "—", "—", "0", "—", motivo, "", _timing(tm, t), ""])
     return [
         PageBreak(), Paragraph("Detalle por ticker — valuación (USD por acción)", est.h2),
         tabla(v_filas, est, [1.6 * cm, 1.7 * cm, 1.7 * cm, 1.7 * cm, 1.9 * cm, 1.7 * cm, 1.8 * cm, 1.4 * cm,
@@ -423,10 +440,12 @@ def seccion_tickers(d: dict, cfg: Config, est: Estilos) -> list:
         Paragraph("Upside = mediana de los modelos válidos (valor > 0) / precio − 1; filtro: upside ≥ 10%. "
                   "P(subvaluada) sale del Monte Carlo del DCF; sin Monte Carlo se imputa 0,5 (neutro).", est.chico),
         Paragraph("Detalle por ticker — pronóstico", est.h2),
-        tabla(p_filas, est, [1.6 * cm, 1.6 * cm, 1.3 * cm, 1.7 * cm, 8.2 * cm, 3.4 * cm, 4.6 * cm, 1.8 * cm]),
+        tabla(p_filas, est, [1.6 * cm, 1.5 * cm, 1.5 * cm, 1.3 * cm, 1.2 * cm, 1.6 * cm, 8.0 * cm, 3.2 * cm,
+                             4.2 * cm, 1.6 * cm]),
         Paragraph("La banda se muestra con su <b>cobertura histórica</b> en el walk-forward (qué fracción de los "
                   "retornos reales cayó adentro), no como la cobertura nominal de sus cuantiles. "
-                  f"{regla_conf(cfg)} Timing a 1 semana sólo para subyacentes en EE.UU.", est.chico),
+                  f"{regla_conf(cfg)} {nota_significancia(fc, cfg)}"
+                  "Timing a 1 semana sólo para subyacentes en EE.UU.", est.chico),
     ]
 
 
@@ -437,6 +456,27 @@ def _timing(tm: pd.DataFrame, t: str) -> str:
     if not r.get("aplica", False):
         return "no aplica (fuera de EE.UU.)"
     return f"{num(r.score_4b, 2)} / {pct(r.p50, 2, True)}"
+
+
+def texto_significancia(sig: dict) -> str:
+    """El umbral de Harvey & Liu en lenguaje simple: cuánto habría que ganar para descartar la suerte."""
+    c, alfa = sig["series"]["Cartera"], sig["alfa"]
+    if c["p_ajustado"] <= alfa:
+        veredicto = f"se distingue de la suerte aun contando las {sig['n_pruebas']} configuraciones probadas"
+    elif c["p_simple"] <= alfa:
+        veredicto = (f"se distingue de la suerte en una prueba simple, pero no contando las {sig['n_pruebas']} "
+                     "configuraciones probadas")
+    else:
+        veredicto = "con esta historia no se distingue de la suerte"
+    otros = "; ".join(f"{escape(nombre)}: Sharpe {num(sig['series'][k]['sharpe_iid'])}, p = {num(sig['series'][k]['p_simple'])}"
+                      for k, nombre in [("Benchmark", "benchmark"), ("MERVAL", ETIQUETA_MERVAL)])
+    return (f"<b>¿Es suerte?</b> Con la volatilidad de la cartera ({pct(c['vol_anual'])} por año) y "
+            f"{sig['anios_umbral']} años de historia, para descartar la suerte con {pct(1 - alfa, 0)} de confianza "
+            f"habría que ganarle a la tasa libre de riesgo por <b>{pct(c['umbral_anual'], 0)} por año</b> en "
+            f"promedio, y por {pct(c['umbral_anual_n'], 0)} contando que se probaron {sig['n_pruebas']} "
+            f"configuraciones del pipeline. La cartera le ganó por {pct(c['exceso_anual'])} (Sharpe "
+            f"{num(c['sharpe_iid'])}, p = {num(c['p_simple'])}): {veredicto}. Para comparar, {otros}. "
+            "Método: Harvey y Liu (2015), \"Backtesting\".")
 
 
 def seccion_riesgo(d: dict, est: Estilos) -> list:
@@ -453,6 +493,7 @@ def seccion_riesgo(d: dict, est: Estilos) -> list:
     return [
         PageBreak(), Paragraph("Riesgo", est.h2),
         Paragraph(ADVERTENCIA_BACKTEST, est.aviso),
+        *([Paragraph(texto_significancia(r["significancia"]), est.p)] if "significancia" in r else []),
         Paragraph(f"Ventana {r['periodo']['desde']} a {r['periodo']['hasta']} ({r['periodo']['ruedas']} ruedas), en USD, "
                   f"rebalanceo mensual de cartera y benchmark. Perfil <b>{perfil['nombre']}</b>: volatilidad ≤ "
                   f"{pct(perfil['vol_max'], 0)}, drawdown ≥ {pct(perfil['drawdown_max'], 0)} → "
