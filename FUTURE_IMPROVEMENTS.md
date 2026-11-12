@@ -22,6 +22,18 @@ usando sólo la información disponible en cada fecha:
   compuesto con el mismo rebalanceo.
 - Requisitos: snapshots históricos de `info` (Yahoo sólo da el actual: analistas, beta,
   dividendos y sector cambian) y de las primas país; costo de cómputo de 4a/4b por fecha.
+- **Pruebas múltiples:** cada variante de config que se pruebe (cada `hash_decisiones` distinto)
+  es una estrategia con su propia serie mensual de retornos fuera de muestra. Con todas las series,
+  `pm.haircut_sharpe_conjunto(sharpes, n_obs, "bhy", periodos_anio=12)` da el Sharpe ajustado de
+  cada una usando los p-valores de todas (BHY, el que recomiendan Harvey y Liu), en vez del Šidák
+  con sólo N que usa hoy la etapa 6. Registrar las variantes en `runs/pruebas.csv` para que N
+  incluya también las que se descartaron.
+- **Cuánta historia hace falta:** `pm.umbral_retorno` despejado para los años, `(z · σ / μ)²`.
+  Con la volatilidad de hoy (18,7%) y una prueba, un exceso de 21% por año se distingue de la suerte
+  con 3 años, uno de 12% con ~9, uno de 10% con ~13 y uno de 5% con ~54; contando 6 variantes
+  (Bonferroni, z = 2,64), casi el doble (5,5 / 17 / 24 / 97 años). Antes de construir el
+  walk-forward, fijar qué exceso es plausible y si hay historia para detectarlo: con 15 años de
+  datos diarios sólo se puede validar una estrategia que le gane a la tasa libre por ≥ 10% por año.
 
 ## Múltiplos sectoriales por peers
 

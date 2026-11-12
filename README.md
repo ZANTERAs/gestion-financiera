@@ -24,6 +24,7 @@ timing a una semana, construcción de cartera con topes y riesgo/backtest en R. 
    │          banda sin operación de 1 pp → weights.csv (incluye LIQUIDEZ)
 6 Riesgo (R) ─ vol, Sharpe, drawdown, VaR, correlaciones vs benchmark 20/80
    │          si excede el perfil → vuelve a 5 con topes × 0,8 (máx. 3)   → risk.json
+   │          ¿el Sharpe se distingue de la suerte? (Harvey y Liu)        → runs/pruebas.csv
 7 Reporte ─ cambios vs corrida anterior con atribución (cambios.csv) · report.pdf
 ```
 
@@ -66,7 +67,8 @@ nunca pisa una corrida completa. `run.json → modo` y el encabezado del reporte
 y del monorepo, corrida anterior, selección con histéresis, atribución, modo, exclusiones con etapa y motivo,
 liquidez, riesgo), `universe.csv` (copia del universo de la corrida), `prices_usd.parquet`, `ccl.parquet`,
 `fundamentals.parquet`, `heat_scores.parquet`, `valuation.parquet`, `forecast_20d.parquet`,
-`timing.parquet`, `weights.csv`, `risk.json`, `cambios.csv`, `report.pdf`.
+`timing.parquet`, `weights.csv`, `risk.json`, `cambios.csv`, `report.pdf`. Además, `runs/pruebas.csv`:
+una fila por corrida, para contar cuántas configuraciones se probaron (ver [¿Es suerte?](#es-suerte-pruebas-múltiples-harvey-y-liu-2015)).
 
 ### Corrida semanal programada (Programador de tareas de Windows)
 
@@ -157,8 +159,10 @@ futuras de los títulos de `FUTURE_IMPROVEMENTS.md`: editar ahí, no en el códi
    La selección pasa a las etapas 4a/4b y a la cartera (`run.json: top_pronostico`); quién se queda,
    entra y sale (con motivo) queda en `run.json: seleccion`. Sin corrida anterior es el top 10 de siempre.
 4. **Etapa 4a (pronóstico 20 ruedas, BiLSTM):** sobre el top 10, con el subyacente en USD.
-   `IC` = promedio del walk-forward de 5 folds; `conf = min(1, IC / 0,30)` y `conf = 0` si
-   `IC < 0,10`. Componente del score: `comp_pron = clip(P50_20d / 0,10, −1, 1) × conf`.
+   `IC` = promedio del walk-forward de 5 folds; `conf = min(1, IC / 0,30)` y `conf = 0` si el IC
+   no es significativo al 5% en una prueba simple (`pronostico.ic_min_alfa`): el IC mínimo depende de
+   las observaciones independientes de cada ticker (~0,23 con 15 años, ~0,35 con 6 años; hasta el
+   2026-11-11 era 0,10 fijo). Componente del score: `comp_pron = clip(P50_20d / 0,10, −1, 1) × conf`.
    - **Moneda:** el modelo corre sobre el subyacente **en USD**, porque es el retorno que gana
      quien tiene el CEDEAR. Para subyacentes que cotizan en otra moneda (hoy MBG en EUR, BBAS3 y
      SUZB3 en BRL) se multiplican Open/High/Low/Close por el tipo de cambio diario
@@ -214,6 +218,58 @@ tiende a verse peor que el del benchmark sin decir nada sobre lo que viene. El r
 esa comparación siempre con esta advertencia. Medir la estrategia requiere un walk-forward de
 punta a punta (ver `FUTURE_IMPROVEMENTS.md`).
 
+## ¿Es suerte? Pruebas múltiples (Harvey y Liu, 2015)
+
+**La idea.** Si cien personas tiran una moneda diez veces, alguna va a sacar nueve caras, y no
+por saber tirar monedas. Con las inversiones pasa lo mismo: cuando se prueban muchas alternativas
+(tickers, ventanas, configuraciones) y uno se queda con la que mejor dio, ese resultado está
+inflado por la suerte de haber elegido al ganador. Campbell Harvey y Yan Liu proponen una cuenta
+simple para descontarlo: en vez de preguntar "¿este resultado es bueno?", preguntar "¿qué tan
+probable es ver algo así por azar, sabiendo cuántas cosas probé?".
+
+**Las palabras del reporte.**
+- **p-valor:** la probabilidad de ver un resultado tan bueno si en realidad no hubiera nada.
+  Debajo de 5% se suele decir que "no es suerte".
+- **p ajustado:** el mismo número, corregido por la cantidad de pruebas. Probar diez tickers y
+  quedarse con el mejor es como tirar diez veces: el ajustado siempre es más alto.
+- **Observaciones independientes:** cuántos datos distintos de verdad hay. Un retorno a 20 ruedas
+  medido todos los días comparte 19 días con el del día siguiente, así que 15 años de historia
+  dan unas 70 observaciones, no 3.500.
+- **Haircut:** cuánto se recorta el Sharpe una vez contadas las pruebas.
+- **Umbral de retorno:** cuánto habría que ganarle a la tasa libre de riesgo, por año, para que
+  el resultado no se pueda atribuir a la suerte.
+
+**Dónde se usa.**
+- **Pronóstico a 20 ruedas (4a):** el IC de cada ticker tiene que ser significativo al 5% en una
+  prueba simple para que la señal pese en el score. El IC mínimo depende de la historia: ~0,23
+  con 15 años, ~0,35 con 6 años. Además, y sólo a modo informativo, el reporte muestra el p ajustado
+  entre todos los tickers pronosticados (método BHY, el que recomiendan los autores). El 11/11 de
+  2026 ninguno pasó ese ajuste: el mejor quedó en 0,47.
+- **Timing a una semana (4b):** la ventana elegida es la mejor de cuatro y tiene unas 12
+  observaciones independientes; su p se ajusta por esas cuatro (Šidák). Es informativo y no cambia
+  la entrada escalonada.
+- **Backtest (etapa 6):** el Sharpe de la cartera, del benchmark y del MERVAL, con su p-valor, el
+  haircut y el umbral. Por ejemplo, el 11/11: con una volatilidad de 18,7% y 3 años de historia,
+  la cartera tendría que ganarle a la tasa libre de riesgo por ~21% por año para descartar la
+  suerte (con 10 años alcanzaría ~12%); le ganó por 7,6% (Sharpe 0,41, p = 0,47). Con tres años
+  de historia, sólo una cartera excepcional se distingue de una con suerte.
+- **Cuántas pruebas se hicieron:** `runs/pruebas.csv` guarda una fila por corrida, y la cantidad de
+  configuraciones distintas (`hash_decisiones`) es el N del ajuste. Cuenta como configuración
+  distinta todo lo que se podría ajustar mirando resultados (umbrales, pesos, topes, universo), no
+  los datos de mercado como la prima país ni las opciones operativas.
+
+**Qué no hace.** No vuelve buena una estrategia: sólo dice cuánta evidencia hay. Supone que los
+retornos de un día no dependen de los del anterior (el Sharpe de Lo, que corrige eso, se guarda
+aparte), y sólo cuenta lo que pasó por el pipeline: lo que se probó a mano afuera no entra, así
+que el ajuste es un piso.
+
+**Dónde está cada número:** `forecast_20d.parquet` (`ic_n_eff`, `ic_t`, `ic_p`, `ic_p_ajustado`,
+`ic_significativo`), `timing.parquet` (`ic`, `ic_n_eff`, `ic_p`, `ic_p_ajustado`),
+`risk.json → significancia` y `runs/pruebas.csv`. Las fórmulas están en `core/pruebas_multiples.py`.
+
+Referencia: Harvey, C. R. y Liu, Y. (2015). "Backtesting". *The Journal of Portfolio Management*,
+42(1). SSRN: <https://papers.ssrn.com/sol3/papers.cfm?abstract_id=2345489>.
+
 ## Universo (`config/universe.csv`)
 
 `cedear` es el código en BYMA y `underlying` el ticker de Yahoo del subyacente; pueden diferir
@@ -258,6 +314,11 @@ como posible cambio de ticker (casos: GOLD → B, BK → BNY).**
 
 - **Backtest:** mide el riesgo de las posiciones actuales, no el desempeño de la estrategia; en un
   filtro de valor el sesgo de selección va en contra.
+- **Pruebas múltiples (Harvey y Liu, 2015):** los p-valores suponen retornos independientes (el Sharpe
+  de Lo, que corrige la autocorrelación, es informativo) y N cuenta sólo las configuraciones distintas
+  que quedaron registradas en `runs/` (`hash_decisiones`), no lo que se probó fuera del pipeline: el
+  ajuste es un piso. Para el IC, las observaciones independientes salen de dividir las del
+  walk-forward por el horizonte, porque los retornos a 20 ruedas se superponen.
 - **Bandas del pronóstico 20d:** en el walk-forward cubren menos que lo nominal; se muestran siempre
   con su cobertura histórica.
 - **P(subvaluada):** sale del Monte Carlo del DCF solo (no de los demás modelos); sin DCF se imputa 0,5.

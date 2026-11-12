@@ -9,17 +9,77 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from adapters import importar_vendor
 from core import data, fx
+from core import pruebas_multiples as pm
 from core.config import Config
 
 log = logging.getLogger(__name__)
 
 COLUMNAS = ["ticker", "underlying", "as_of", "ic", "conf", "p_lo", "p50", "p_hi", "q_lo", "q_hi",
-            "coverage", "fuente", "vencido", "entrenado_en", "vence_el", "motivo"]
+            "coverage", "fuente", "vencido", "entrenado_en", "vence_el", "motivo",
+            "ic_n_eff", "ic_t", "ic_p", "ic_p_ajustado", "ic_significativo"]
 SIN_VENCIMIENTO = 10 ** 6   # max_age_days para forzar el reuso de un modelo vencido
+SIGNIFICANCIA = {"alfa": 0.05, "metodo": "bhy"}   # default de `pronostico.significancia` (configs viejas)
+
+
+def secuencias_test_wf(n_rows: int, window: int | None = None, horizon: int | None = None,
+                       splits: int | None = None, burn_in: float | None = None) -> int:
+    """Secuencias de test que suma el walk-forward de vendor/forecast_daily (`walk_forward_evaluate`).
+
+    Copia su lógica de índices: burn = int(n · burn_in), fold = (n − burn) // splits, len_X = n − window −
+    horizon; por fold k, train_end = burn + k·fold, test_end = min(train_end + fold, n), corta si
+    test_end − train_end < window + horizon + 5 y suma min(test_end − window + 1, len_X) − (train_end −
+    window). Igual que el vendor, un fold con menos de 2 secuencias no cuenta. Los parámetros que no se
+    pasan se leen del módulo vendorizado (WINDOW, HORIZON, WF_SPLITS, WF_BURN_IN).
+    """
+    if None in (window, horizon, splits, burn_in):
+        fd = importar_vendor("forecast_daily", "main")
+        window = fd.WINDOW if window is None else window
+        horizon = fd.HORIZON if horizon is None else horizon
+        splits = fd.WF_SPLITS if splits is None else splits
+        burn_in = fd.WF_BURN_IN if burn_in is None else burn_in
+    burn = int(n_rows * burn_in)
+    fold = (n_rows - burn) // splits
+    len_x = n_rows - window - horizon
+    total = 0
+    for k in range(splits):
+        train_end = burn + k * fold
+        test_end = min(train_end + fold, n_rows)
+        if test_end - train_end < window + horizon + 5:
+            break
+        seqs = min(test_end - window + 1, len_x) - (train_end - window)
+        total += seqs if seqs >= 2 else 0          # vendor: `if len(Xt) < 2: continue`
+    return total
+
+
+def significancia(fc: pd.DataFrame, n_rows: pd.Series, alfa: float, metodo: str) -> pd.DataFrame:
+    """Agrega a la salida de 4a el t y p-valor de cada IC y su p-valor ajustado entre los tickers.
+
+    n_eff = secuencias de test del walk-forward / horizonte (los retornos a 20 ruedas se superponen).
+    `ic_p_ajustado` ajusta por pruebas múltiples (`metodo`) sólo entre los tickers con IC: los que no
+    tienen modelo o fallaron quedan en NaN y no cuentan como prueba. Informativo: no cambia `conf`.
+
+    Args:
+        fc: salida de `run` (columnas ticker e ic).
+        n_rows: filas de entrenamiento por ticker (`meta["n_rows"]`).
+        alfa: nivel de significancia para `ic_significativo`.
+        metodo: 'bhy', 'holm', 'bonferroni' o 'sidak' (`pm.ajustar_p`).
+    """
+    horizon = importar_vendor("forecast_daily", "main").HORIZON
+    out = fc.copy()
+    n = out.ticker.map(n_rows)
+    out["ic_n_eff"] = [secuencias_test_wf(int(x)) / horizon if pd.notna(x) else np.nan for x in n]
+    s = [pm.significancia_ic(ic, ne) for ic, ne in zip(out.ic.astype(float), out.ic_n_eff)]
+    out["ic_t"] = [d["t"] for d in s]
+    out["ic_p"] = [d["p"] for d in s]
+    out["ic_p_ajustado"] = pm.ajustar_p(out.ic_p.to_numpy(float), metodo)
+    sig = (out.ic_p_ajustado <= alfa) & (out.ic.astype(float) > 0)
+    out["ic_significativo"] = sig.astype("boolean").mask(out.ic_p_ajustado.isna())
+    return out
 
 
 def edad_modelo(dir_modelo: Path, und: str) -> int | None:
@@ -48,9 +108,13 @@ def planificar(edades: dict[str, int | None], max_edad: int, max_reentrenos: int
     return plan
 
 
-def confianza(ic: float | None, ic_min: float, ic_completo: float) -> float:
-    """conf = min(1, IC / ic_completo); 0 si IC < ic_min o no hay IC."""
-    if ic is None or pd.isna(ic) or ic < ic_min:
+def confianza(ic: float | None, n_eff: float, alfa: float, ic_completo: float) -> float:
+    """conf = min(1, IC / ic_completo); 0 si el IC no es significativo al `alfa` en una prueba simple.
+
+    El IC mínimo es el IC crítico para las `n_eff` observaciones independientes del ticker
+    (`pm.ic_desde_p(alfa, n_eff)`: ~0,23 con 70, ~0,35 con 32). Sin IC o sin n_eff (≤ 2) → 0.
+    """
+    if ic is None or pd.isna(ic) or pd.isna(n_eff) or n_eff <= 2 or ic < pm.ic_desde_p(alfa, n_eff):
         return 0.0
     return min(1.0, ic / ic_completo)
 
@@ -146,6 +210,7 @@ def run(tickers: list[str], cfg: Config, sectores: pd.Series) -> pd.DataFrame:
             futuros = {t: ex.submit(_pronosticar, *a) for t, a in trabajos.items()}
             resultados = {t: _seguro(f.result) for t, f in futuros.items()}
 
+    n_rows = {}
     for t, r in resultados.items():
         und = trabajos[t][1]
         if "error" in r:
@@ -153,10 +218,11 @@ def run(tickers: list[str], cfg: Config, sectores: pd.Series) -> pd.DataFrame:
             filas.append({"ticker": t, "underlying": und, "conf": 0.0, "motivo": f"error: {r['error']}"})
             continue
         meta, fc = r["meta"], r["meta"]["forecast"]
+        n_rows[t] = meta.get("n_rows")
         ic = (meta.get("wf_metrics") or {}).get("wf_ic_mean")
         filas.append({
             "ticker": t, "underlying": und, "as_of": pd.Timestamp(fc["from_date"]),
-            "ic": ic, "conf": confianza(ic, p["ic_min"], p["ic_completo"]),
+            "ic": ic,
             "p_lo": fc["p10_pct"] / 100, "p50": fc["p50_pct"] / 100, "p_hi": fc["p90_pct"] / 100,
             "q_lo": meta["quantiles"][0], "q_hi": meta["quantiles"][-1],
             "coverage": (meta.get("wf_metrics") or {}).get("wf_coverage_mean"),
@@ -165,7 +231,13 @@ def run(tickers: list[str], cfg: Config, sectores: pd.Series) -> pd.DataFrame:
             "motivo": "",
         })
         log.info("4a %s: P50 %+.1f%%, IC %.3f (%s)", t, fc["p50_pct"], ic or float("nan"), r["fuente"])
-    return pd.DataFrame(filas).reindex(columns=COLUMNAS)
+    sig = {**SIGNIFICANCIA, **p.get("significancia", {})}
+    out = significancia(pd.DataFrame(filas).reindex(columns=COLUMNAS), pd.Series(n_rows, dtype=float),
+                        sig["alfa"], sig["metodo"])
+    out["conf"] = [confianza(ic, n, p["ic_min_alfa"], p["ic_completo"]) for ic, n in zip(out.ic, out.ic_n_eff)]
+    log.info("4a significancia (%s, alfa %.2f): %d de %d IC significativos", sig["metodo"], sig["alfa"],
+             out.ic_significativo.sum(), out.ic_p.notna().sum())
+    return out.reindex(columns=COLUMNAS)
 
 
 def _seguro(f, *a) -> dict:

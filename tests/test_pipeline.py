@@ -10,6 +10,7 @@ import pytest
 
 import pipeline
 from core import data
+from core.config import Config
 
 
 def test_prima_ar_sale_del_riesgo_pais_de_rava(cfg, tmp_path):
@@ -60,7 +61,7 @@ def test_etapa_1_arma_precios_en_usd(cfg, fake_yf):
     assert (px["MERVAL"].dropna() * 1000 / crudo["^MERV"]["Close"]).round(6).eq(1).all()
 
     run = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
-    assert run["config_hash"] == cfg.hash
+    assert run["config_hash"] == cfg.hash and run["hash_decisiones"] == cfg.hash_decisiones
     assert run["excluidos"]["ROTO"]["etapa"] == "1"
     assert "AAPL" not in run["excluidos"]
 
@@ -85,6 +86,54 @@ def test_etapa_1_es_idempotente(cfg, fake_yf):
     pd.testing.assert_frame_equal(primera, pd.read_parquet(run_dir / "prices_usd.parquet"))
     # la 2ª corrida sólo reintenta lo que falló (ROTO), el resto sale de caché
     assert all("ROTO" in str(c) for c in fake_yf.llamadas[n:])
+
+
+def _corrida(cfg, d, raw: dict, registrar: bool = True, riesgo: dict | None = None) -> None:
+    """Carpeta de corrida mínima: run.json (con o sin hash_decisiones, como las viejas) y risk.json opcional."""
+    d.mkdir(parents=True)
+    run = {"fecha": d.name, "modo": "completo", "config": raw, "config_hash": "c" + d.name[-2:], "commit": "abc"}
+    if registrar:
+        run["hash_decisiones"] = Config(raw=raw, universo=cfg.universo, raiz=cfg.raiz).hash_decisiones
+    if riesgo:
+        run["riesgo"] = {"vueltas": 1}
+        (d / "risk.json").write_text(json.dumps(riesgo), encoding="utf-8")
+    (d / "run.json").write_text(json.dumps(run, default=str), encoding="utf-8")
+
+
+def test_n_pruebas_cuenta_decisiones_distintas(cfg):
+    """N = hash_decisiones distintos en runs/ (las corridas viejas, desde su config) más la corrida actual."""
+    raiz = cfg.ruta("runs")
+    otra_prima = {**cfg.raw, "valuacion": {**cfg["valuacion"], "prima_pais": {"AR": {"valor": 0.09}}}}
+    _corrida(cfg, raiz / "2026-10-01", cfg.raw, registrar=False)       # vieja: sin hash_decisiones
+    _corrida(cfg, raiz / "2026-10-08", otra_prima)                     # sólo cambia la prima: la misma prueba
+    _corrida(cfg, raiz / "2026-10-15", {**cfg.raw, "cartera": {**cfg["cartera"], "banda_sin_operacion": 0.02}})
+    (raiz / "vacia").mkdir()                                           # sin run.json: no cuenta
+    assert pipeline.n_pruebas(cfg, raiz / "2026-10-15") == 2
+    _corrida(cfg, cfg.raiz / "copia" / "2026-10-15", cfg.raw)
+    assert pipeline.n_pruebas(cfg, cfg.raiz / "copia" / "2026-10-15") == 1   # una copia usa el registro de su carpeta
+
+
+def test_registro_de_pruebas_idempotente_y_fuente_de_n(cfg):
+    from tests.test_portfolio import _riesgo_falso
+
+    raiz = cfg.ruta("runs")
+    _corrida(cfg, raiz / "2026-10-01", cfg.raw, registrar=False)
+    _corrida(cfg, raiz / "2026-10-08", {**cfg.raw, "cartera": {**cfg["cartera"], "banda_sin_operacion": 0.02}},
+             riesgo=_riesgo_falso(0.2, -0.1))
+    pipeline.registrar_prueba(cfg, raiz / "2026-10-08")                # crea pruebas.csv con las dos que había
+    reg = pd.read_csv(raiz / "pruebas.csv")
+    assert list(reg.columns) == pipeline.COLUMNAS_PRUEBAS and reg.carpeta.tolist() == ["2026-10-01", "2026-10-08"]
+    vieja, nueva = reg.iloc[0], reg.iloc[1]
+    assert pd.isna(vieja.sharpe) and vieja.hash_decisiones == cfg.hash_decisiones        # sin risk.json
+    assert nueva.n_obs == 299 and nueva.vueltas == 1 and nueva.t == pytest.approx(nueva.sharpe * (299 / 252) ** 0.5)
+
+    antes = (raiz / "pruebas.csv").read_text(encoding="utf-8")
+    pipeline.registrar_prueba(cfg, raiz / "2026-10-08")                # re-correr la carpeta reemplaza su fila
+    assert (raiz / "pruebas.csv").read_text(encoding="utf-8") == antes
+
+    reg.loc[len(reg)] = {**reg.iloc[0].to_dict(), "carpeta": "a-mano", "hash_decisiones": "otra"}
+    reg.to_csv(raiz / "pruebas.csv", index=False)                      # N sale del archivo, no de las carpetas
+    assert pipeline.n_pruebas(cfg, raiz / "2026-10-08") == 3
 
 
 def test_reejecucion_parcial_no_pisa_el_registro(cfg):

@@ -118,6 +118,31 @@ def _spy(n: int = 400) -> pd.Series:
     return pd.Series(np.linspace(100, 120, n), index=pd.bdate_range("2023-01-02", periods=n))
 
 
+def _riesgo_falso(vol: float, dd: float) -> dict:
+    """Lo mínimo de risk.json que usa la etapa 6: métricas de la cartera y curvas de equity."""
+    idx = pd.bdate_range("2023-01-02", periods=300)
+    eq = np.cumprod(1 + np.random.default_rng(1).normal(0.0015, 0.01, (300, 3)), axis=0)
+    return {"cartera": {"Volatilidad_anualizada": vol, "Max_drawdown": dd}, "rf_anual": 0.045,
+            "equity": [{"fecha": f"{d:%Y-%m-%d}", "Cartera": a, "Benchmark": b, "MERVAL": c}
+                       for d, (a, b, c) in zip(idx, eq)]}
+
+
+def test_significancia_del_backtest():
+    r = _riesgo_falso(0.2, -0.1)
+    sig = risk_r.significancia(r, anios=3, n_pruebas=5)
+    c = sig["series"]["Cartera"]
+    exceso = pd.DataFrame(r["equity"]).Cartera.pct_change().dropna() - (1.045 ** (1 / 252) - 1)
+    sr = exceso.mean() / exceso.std() * np.sqrt(252)
+    assert set(sig["series"]) == {"Cartera", "Benchmark", "MERVAL"} and sig["n_pruebas"] == 5
+    assert c["sharpe_iid"] == pytest.approx(sr) and c["n_obs"] == 299 and sr > 0
+    assert c["t"] == pytest.approx(sr * np.sqrt(299 / 252))
+    assert c["p_ajustado"] > c["p_simple"] and c["sharpe_ajustado"] < c["sharpe_iid"]
+    assert c["exceso_anual"] == pytest.approx(exceso.mean() * 252)
+    # umbral con una prueba: 1,96 · vol / √años; contando 5 configs, más alto
+    assert c["umbral_anual"] == pytest.approx(1.959964 * c["vol_anual"] / np.sqrt(3), rel=1e-5)
+    assert c["umbral_anual_n"] == pytest.approx(2.575829 * c["vol_anual"] / np.sqrt(3), rel=1e-5)  # α/5 = 1%
+
+
 def test_preparar_precios_corta_si_una_serie_recorta_la_ventana():
     """^MERV con 64 ruedas recortó el backtest de 3 años a 84 ruedas sin aviso (2026-11-11)."""
     pesos = pd.DataFrame({"ticker": ["AAPL", "KO"], "peso": [0.5, 0.5]})
@@ -146,11 +171,12 @@ def test_etapa_6_endurece_topes_hasta_entrar_en_el_perfil(cfg_cartera, tmp_path,
     # R falso: la vol cae con la liquidez; perfil moderado = vol máx 25%
     def fake_run(pesos, precios, cfg, d):
         liq = float(pesos.loc[pesos.ticker == "LIQUIDEZ", "peso"].iloc[0])
-        return {"cartera": {"Volatilidad_anualizada": 0.40 * (1 - liq), "Max_drawdown": -0.10}}
+        return _riesgo_falso(0.40 * (1 - liq), -0.10)
     monkeypatch.setattr(risk_r, "run", fake_run)
 
     pipeline.etapa_6(cfg_cartera, run_dir)
     riesgo = json.loads((run_dir / "risk.json").read_text(encoding="utf-8"))
+    assert riesgo["significancia"]["n_pruebas"] == 1 and "Cartera" in riesgo["significancia"]["series"]
     its = riesgo["iteraciones"]
     assert riesgo["dentro_del_perfil"] and its[-1]["dentro_del_perfil"] and len(its) > 1
     assert not any(i["dentro_del_perfil"] for i in its[:-1])
@@ -168,7 +194,7 @@ def test_etapa_6_corta_en_max_iteraciones(cfg_cartera, tmp_path, monkeypatch):
     _precios_usd([t for t, _ in CEDEARS]).to_parquet(run_dir / "prices_usd.parquet")
     _fundamentals(run_dir)
     monkeypatch.setattr(pipeline, "candidatos", lambda rd, cfg, fast=False: _cands(["AAPL"]))
-    monkeypatch.setattr(risk_r, "run", lambda *a: {"cartera": {"Volatilidad_anualizada": 0.9, "Max_drawdown": -0.5}})
+    monkeypatch.setattr(risk_r, "run", lambda *a: _riesgo_falso(0.9, -0.5))
     pipeline.etapa_6(cfg_cartera, run_dir)
     riesgo = json.loads((run_dir / "risk.json").read_text(encoding="utf-8"))
     assert not riesgo["dentro_del_perfil"]

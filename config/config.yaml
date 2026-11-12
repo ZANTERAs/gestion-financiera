@@ -61,13 +61,15 @@ valuacion:
     "NO": {valor: 0.0, fuente: "mercado desarrollado"}
 
 pronostico:
-  ic_min: 0.10               # debajo de este IC la señal pesa 0
+  ic_min_alfa: 0.05          # la señal pesa 0 si el IC no es significativo a este nivel en una prueba simple
+                             # (IC crítico según las observaciones independientes de cada ticker; antes ic_min 0.10)
   ic_completo: 0.30          # conf = min(1, IC / ic_completo)
   max_edad_modelo_dias: 28   # reusar .pt (4a) y best_config.json (4b) más nuevos que esto
   max_reentrenos_por_corrida: 3   # 4a: tope de reentrenos (~40 min c/u); los vencidos sin cupo usan el modelo anterior
   p50_escala: 0.10           # p50_norm = clip(P50_20d / p50_escala, -1, 1); comp_pron = p50_norm × conf
   timing_score_min: 0.5      # 4b: score ≥ esto y P50_1sem < 0 → entrada_escalonada
   procesos: 4                # 4a/4b entrenan tickers en paralelo (hilos de torch = núcleos / procesos)
+  significancia: {alfa: 0.05, metodo: bhy}   # 4a, informativo: p del IC ajustado entre los tickers (Harvey & Liu)
 
 score:
   peso_heat: 0.35

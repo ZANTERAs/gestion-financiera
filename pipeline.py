@@ -83,6 +83,59 @@ def corrida_anterior(run_dir: Path, cfg: Config) -> Path | None:
     return max(previas, default=None)
 
 
+def hash_decisiones_de(run_dir: Path, cfg: Config) -> str | None:
+    """hash_decisiones de una corrida: el de run.json o, en las viejas, calculado desde su config registrada
+    y su universe.csv (sin universe.csv, el universo de hoy). None si la carpeta no tiene registro."""
+    ruta = run_dir / "run.json"
+    run = json.loads(ruta.read_text(encoding="utf-8")) if ruta.exists() else {}
+    if run.get("hash_decisiones") or "config" not in run:
+        return run.get("hash_decisiones")
+    u = run_dir / "universe.csv"
+    universo = pd.read_csv(u) if u.exists() else cfg.universo
+    return Config(raw=run["config"], universo=universo, raiz=cfg.raiz).hash_decisiones
+
+
+COLUMNAS_PRUEBAS = ["fecha", "carpeta", "modo", "config_hash", "hash_decisiones", "commit", "sharpe", "t", "n_obs",
+                    "vueltas"]
+
+
+def fila_prueba(run_dir: Path, cfg: Config) -> dict:
+    """Fila de pruebas.csv de una corrida: su registro en run.json y el Sharpe de la cartera en risk.json."""
+    from adapters import risk_r
+
+    leer = lambda n: json.loads((run_dir / n).read_text(encoding="utf-8")) if (run_dir / n).exists() else {}
+    run, riesgo = leer("run.json"), leer("risk.json")
+    c = risk_r.significancia(riesgo, 1, 1)["series"]["Cartera"] if "equity" in riesgo else {}  # Sharpe y t no dependen de N
+    return {"fecha": str(run.get("fecha", run_dir.name))[:10], "carpeta": run_dir.name, "modo": run.get("modo"),
+            "config_hash": run.get("config_hash"), "hash_decisiones": hash_decisiones_de(run_dir, cfg),
+            "commit": run.get("commit"), "sharpe": c.get("sharpe_iid"), "t": c.get("t"), "n_obs": c.get("n_obs"),
+            "vueltas": (run.get("riesgo") or {}).get("vueltas")}
+
+
+def registro_pruebas(raiz: Path, cfg: Config) -> pd.DataFrame:
+    """`<raiz>/pruebas.csv` (raiz = runs/): una fila por corrida. Si no existe, se arma con las que ya hay."""
+    ruta = raiz / "pruebas.csv"
+    if ruta.exists():
+        return pd.read_csv(ruta, dtype={"config_hash": str, "hash_decisiones": str, "commit": str})
+    filas = [fila_prueba(d, cfg) for d in sorted(raiz.iterdir()) if (d / "run.json").exists()] if raiz.exists() else []
+    return pd.DataFrame(filas, columns=COLUMNAS_PRUEBAS)
+
+
+def registrar_prueba(cfg: Config, run_dir: Path) -> None:
+    """Agrega (o reemplaza: idempotente por carpeta) la fila de esta corrida en el pruebas.csv de su carpeta."""
+    reg = registro_pruebas(run_dir.parent, cfg)
+    filas = [f for f in reg.to_dict("records") if f["carpeta"] != run_dir.name] + [fila_prueba(run_dir, cfg)]
+    pd.DataFrame(filas, columns=COLUMNAS_PRUEBAS).sort_values("carpeta").to_csv(
+        run_dir.parent / "pruebas.csv", index=False, float_format="%.10g")   # %.10g: re-leer y re-escribir no cambia el archivo
+
+
+def n_pruebas(cfg: Config, run_dir: Path) -> int:
+    """N de Harvey & Liu: `hash_decisiones` distintos en pruebas.csv, con esta corrida en vez de su fila anterior."""
+    reg = registro_pruebas(run_dir.parent, cfg)
+    otras = set(reg.loc[reg.carpeta != run_dir.name, "hash_decisiones"].dropna())
+    return len((otras | {hash_decisiones_de(run_dir, cfg)}) - {None}) or 1
+
+
 def pesos_anteriores(run_dir: Path) -> pd.DataFrame | None:
     """weights.csv de la corrida anterior que registró la etapa 0 (run.json: corrida_anterior)."""
     ruta = run_dir / "run.json"
@@ -114,7 +167,7 @@ def etapa_0(cfg: Config, run_dir: Path, etapas: list[str] = ETAPAS) -> None:
     if {"5", "6"} & set(etapas) or "config_hash" not in run:
         cfg.universo.to_csv(run_dir / "universe.csv", index=False)   # la atribución lo usa la semana siguiente
         prev = corrida_anterior(run_dir, cfg)
-        actualizar_run(run_dir, fecha=run_dir.name, config=cfg.raw, **actual,
+        actualizar_run(run_dir, fecha=run_dir.name, config=cfg.raw, **actual, hash_decisiones=cfg.hash_decisiones,
                        corrida_anterior=str(prev) if prev else None)
     elif any(run.get(k) != v for k, v in actual.items()):
         log.warning("config o código distintos de los que armaron weights.csv: run.json conserva el registro "
@@ -423,11 +476,16 @@ def etapa_6(cfg: Config, run_dir: Path, fast: bool = False) -> None:
         log.warning("la cartera sigue fuera del perfil %s tras %d vueltas", r["perfil"], r["max_iteraciones"])
 
     pesos.to_csv(run_dir / "weights.csv", index=False, float_format="%.10g")
-    riesgo.update(perfil={"nombre": r["perfil"], **perfil}, dentro_del_perfil=dentro, iteraciones=iteraciones)
+    riesgo.update(perfil={"nombre": r["perfil"], **perfil}, dentro_del_perfil=dentro, iteraciones=iteraciones,
+                  significancia=risk_r.significancia(riesgo, r["anios_backtest"], n_pruebas(cfg, run_dir)))
+    c = riesgo["significancia"]["series"]["Cartera"]
+    log.info("significancia: cartera Sharpe %.2f (t %.2f, p %.2f; ajustado por %d configs %.2f)", c["sharpe_iid"],
+             c["t"], c["p_simple"], riesgo["significancia"]["n_pruebas"], c["sharpe_ajustado"])
     (run_dir / "risk.json").write_text(json.dumps(riesgo, indent=2, ensure_ascii=False), encoding="utf-8")
     liq = pesos.set_index("ticker").loc[build.LIQUIDEZ]
     actualizar_run(run_dir, liquidez={"peso": float(liq.peso), "motivo": liq.motivo},
                    riesgo={"dentro_del_perfil": dentro, "vueltas": len(iteraciones) - 1})
+    registrar_prueba(cfg, run_dir)
 
 
 def etapa_7(cfg: Config, run_dir: Path) -> None:

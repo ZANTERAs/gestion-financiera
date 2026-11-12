@@ -1,12 +1,14 @@
 """Etapa 7: el reporte se arma con las salidas de una corrida sintética (sin red, sin 4a/4b)."""
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import numpy as np
 import pandas as pd
 
 import pipeline
+from adapters import risk_r
 from report import build_report
 from tests.test_adapters import cache_sintetico  # noqa: F401  (fixture)
 
@@ -40,10 +42,33 @@ def test_reporte_de_una_corrida_fast(cfg, cache_sintetico):  # noqa: F811
               "iteraciones": [{"vuelta": 0}]}
     (run_dir / "risk.json").write_text(json.dumps(riesgo), encoding="utf-8")
 
-    pipeline.etapa_7(cfg, run_dir)
+    pipeline.etapa_7(cfg, run_dir)                       # risk.json viejo: sin significancia
     pdf = (run_dir / "report.pdf").read_bytes()
     assert pdf.startswith(b"%PDF") and len(pdf) > 20_000
     assert json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["reporte"] == "report.pdf"
+
+    riesgo["significancia"] = risk_r.significancia(riesgo, anios=3, n_pruebas=5)
+    (run_dir / "risk.json").write_text(json.dumps(riesgo), encoding="utf-8")
+    pipeline.etapa_7(cfg, run_dir)
+    assert (run_dir / "report.pdf").read_bytes().startswith(b"%PDF")
+    texto = build_report.texto_significancia(riesgo["significancia"])
+    assert "5 configuraciones" in texto and build_report.escape(build_report.ETIQUETA_MERVAL) in texto
+
+
+def test_nota_significancia_sólo_si_la_corrida_tiene_las_columnas(cfg):
+    assert build_report.nota_significancia(pd.DataFrame({"ic": [0.2]}), cfg) == ""
+    fc = pd.DataFrame({"ic": [0.2, 0.3, None], "ic_p": [0.1, 0.02, None], "ic_p_ajustado": [0.2, 0.06, None]})
+    nota = build_report.nota_significancia(fc, cfg)
+    assert "2 tickers" in nota and "BHY" in nota and "5%" in nota
+    assert build_report._si_no(pd.NA) == "—" and build_report._si_no(True) == "Sí" and build_report._si_no(False) == "No"
+
+
+def test_regla_conf_sigue_la_config_de_la_corrida(cfg):
+    assert "no es significativo al 5%" in build_report.regla_conf(cfg)
+    vieja = {**cfg["pronostico"], "ic_min": 0.10}
+    del vieja["ic_min_alfa"]
+    cfg_vieja = dataclasses.replace(cfg, raw={**cfg.raw, "pronostico": vieja})
+    assert build_report.regla_conf(cfg_vieja) == "conf = min(1, IC / 0,30), y 0 si IC < 0,10."
 
 
 def test_grupos_correlacionados_y_probabilidades():

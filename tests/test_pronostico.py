@@ -4,12 +4,14 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
+import numpy as np
 import pandas as pd
 import pytest
 
 import pipeline
 from adapters import forecast_daily, timing_hourly
 from core import data
+from core import pruebas_multiples as pm
 from portfolio import build
 from tests.conftest import ohlcv_sintetico
 from tests.test_adapters import cache_sintetico  # noqa: F401  (fixture)
@@ -17,14 +19,19 @@ from tests.test_adapters import cache_sintetico  # noqa: F401  (fixture)
 
 # ── 4a ────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("ic,conf", [(None, 0.0), (0.05, 0.0), (0.0999, 0.0), (0.10, 1 / 3), (0.15, 0.5), (0.45, 1.0)])
-def test_confianza(ic, conf):
-    assert forecast_daily.confianza(ic, 0.10, 0.30) == pytest.approx(conf)
+@pytest.mark.parametrize("ic,n_eff,conf", [
+    (None, 70.65, 0.0), (0.25, float("nan"), 0.0), (0.25, 2, 0.0),   # sin IC o sin observaciones
+    (0.23, 70.65, 0.0), (0.24, 70.65, 0.8),                           # IC crítico al 5% con 70,65: 0,234
+    (0.31, 38.8, 0.0), (0.32, 38.8, 1.0),                             # con 38,8 (CAAP): 0,317
+    (0.45, 70.65, 1.0)])
+def test_confianza(ic, n_eff, conf):
+    assert forecast_daily.confianza(ic, n_eff, 0.05, 0.30) == pytest.approx(conf)
 
 
 class FakeFD:
     """Imita vendor/forecast_daily: guarda llamadas y devuelve metadatos con la forma real."""
     SECTOR_TO_ETF = {"Technology": "XLK"}
+    WINDOW, HORIZON, WF_SPLITS, WF_BURN_IN = 60, 20, 5, 0.60
 
     def __init__(self, guardado: dict | None = None, falla: bool = False):
         self.guardado, self.falla, self.llamadas, self.cierres = guardado, falla, [], {}
@@ -33,9 +40,9 @@ class FakeFD:
         return ohlcv
 
     @staticmethod
-    def meta(ic=0.2, p50=4.0):
+    def meta(ic=0.27, p50=4.0):
         return {"trained_at": datetime.now().isoformat(timespec="seconds"), "quantiles": [0.1, 0.5, 0.9],
-                "wf_metrics": {"wf_ic_mean": ic, "wf_coverage_mean": 0.78},
+                "n_rows": 3700, "wf_metrics": {"wf_ic_mean": ic, "wf_coverage_mean": 0.78},
                 "forecast": {"from_date": "2025-02-24", "p10_pct": -6.0, "p50_pct": p50, "p90_pct": 12.0}}
 
     def forecast_from_saved(self, df, und, d, max_age_days):
@@ -85,7 +92,7 @@ def test_4a_entrena_si_no_hay_modelo_y_reusa_si_hay(cfg, cache_4a, monkeypatch):
     df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
     assert [l[0] for l in fake.llamadas] == ["entrenar"] and fake.llamadas[0][2] == "XLK"
     assert df.at["AAPL", "fuente"] == "entrenado" and not df.at["AAPL", "vencido"]
-    assert df.at["AAPL", "p50"] == pytest.approx(0.04) and df.at["AAPL", "conf"] == pytest.approx(0.2 / 0.3)
+    assert df.at["AAPL", "p50"] == pytest.approx(0.04) and df.at["AAPL", "conf"] == pytest.approx(0.27 / 0.3)
     assert df.at["AAPL", "q_lo"] == 0.1 and df.at["AAPL", "coverage"] == 0.78
 
     _metadata(cfg, "AAPL", dias=3)                                         # modelo de hace 3 días
@@ -93,7 +100,7 @@ def test_4a_entrena_si_no_hay_modelo_y_reusa_si_hay(cfg, cache_4a, monkeypatch):
     monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: fake)
     df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
     assert [l[0] for l in fake.llamadas] == ["reusar"]
-    assert df.at["AAPL", "fuente"] == "reusado" and df.at["AAPL", "conf"] == 0.0     # IC < 0,10
+    assert df.at["AAPL", "fuente"] == "reusado" and df.at["AAPL", "conf"] == 0.0     # IC no significativo
 
 
 def test_4a_vencido_sin_cupo_usa_el_anterior_y_queda_marcado(cfg, cache_4a, monkeypatch):
@@ -138,9 +145,73 @@ def test_4a_error_en_un_ticker_no_corta(cfg, cache_4a, monkeypatch):
     monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: FakeFD(falla=True))
     df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
     assert df.at["AAPL", "conf"] == 0 and "sin convergencia" in df.at["AAPL", "motivo"]
+    assert df[["ic_n_eff", "ic_p", "ic_p_ajustado"]].isna().all(axis=None) and pd.isna(df.at["AAPL", "ic_significativo"])
+
+
+def test_secuencias_test_wf_a_mano():
+    # n=400, w=10, h=5, 2 folds, burn 0,5: burn 200, fold 100, len_X 385
+    # k=0: min(291, 385) − 190 = 101; k=1: min(391, 385) − 290 = 95
+    assert forecast_daily.secuencias_test_wf(400, window=10, horizon=5, splits=2, burn_in=0.5) == 196
+    # n=100: fold 25 ≥ 10+5+5 → k=0: min(66, 85) − 40 = 26; k=1: min(91, 85) − 65 = 20
+    assert forecast_daily.secuencias_test_wf(100, window=10, horizon=5, splits=2, burn_in=0.5) == 46
+    assert forecast_daily.secuencias_test_wf(60, window=10, horizon=5, splits=2, burn_in=0.5) == 0    # fold 15 < 20: corta
+    # con los valores del vendor (60/20/5/0,60): n=3700 → 4 folds de 297 + el último recortado por len_X (276)
+    assert forecast_daily.secuencias_test_wf(3700) == 4 * 297 + 276
+
+
+def test_secuencias_test_wf_lee_el_vendor(monkeypatch):
+    class Otro(FakeFD):
+        WINDOW, HORIZON, WF_SPLITS, WF_BURN_IN = 10, 5, 2, 0.5
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: Otro())
+    assert forecast_daily.secuencias_test_wf(400) == 196
+
+
+def test_significancia_ic_orden_y_nan(monkeypatch):
+    """BHY sólo entre los tickers con IC; respeta el orden; sin modelo → NaN y no cuenta como prueba."""
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: FakeFD())
+    fc = pd.DataFrame({"ticker": ["A", "B", "C", "D"], "ic": [0.05, None, 0.35, -0.50]})
+    out = forecast_daily.significancia(fc, pd.Series({"A": 3700, "C": 3700, "D": 1600}), 0.05, "bhy").set_index("ticker")
+    n_eff = (4 * 297 + 276) / 20
+    assert out.at["A", "ic_n_eff"] == pytest.approx(n_eff) and pd.isna(out.at["B", "ic_n_eff"])
+    p = [pm.significancia_ic(0.05, n_eff)["p"], pm.significancia_ic(0.35, n_eff)["p"],
+         pm.significancia_ic(-0.50, forecast_daily.secuencias_test_wf(1600) / 20)["p"]]
+    assert out.loc[["A", "C", "D"], "ic_p"].tolist() == pytest.approx(p)
+    assert out.loc[["A", "C", "D"], "ic_p_ajustado"].tolist() == pytest.approx(pm.ajustar_p(p, "bhy").tolist())
+    assert pd.isna(out.at["B", "ic_p_ajustado"]) and pd.isna(out.at["B", "ic_significativo"])
+    assert bool(out.at["C", "ic_significativo"]) and not out.at["A", "ic_significativo"]
+    assert out.at["D", "ic_p_ajustado"] <= 0.05 and not out.at["D", "ic_significativo"]   # IC negativo no es señal
+
+
+def test_4a_significancia_con_defaults_si_la_config_no_la_trae(cfg, cache_4a, monkeypatch):
+    del cfg["pronostico"]["significancia"]
+    monkeypatch.setattr(forecast_daily, "importar_vendor", lambda *a: FakeFD())
+    df = forecast_daily.run(["AAPL"], cfg, pd.Series({"AAPL": "Technology"})).set_index("ticker")
+    assert list(df.reset_index().columns) == forecast_daily.COLUMNAS
+    assert df.at["AAPL", "ic_p"] == pytest.approx(df.at["AAPL", "ic_p_ajustado"])          # una sola prueba
+    assert df.at["AAPL", "conf"] == pytest.approx(0.27 / 0.3)                             # IC ≥ crítico 0,23
 
 
 # ── 4b ────────────────────────────────────────────────────────────────────────
+
+VENTANAS = [{"label": "3-Month", "n_val": 84, "metrics": {"ic": 0.94}},     # la del IC más alto no es la elegida
+            {"label": "6-Month", "n_val": 195, "metrics": {"ic": 0.20}},
+            {"label": "1-Year", "n_val": 420, "metrics": {"ic": 0.676}},
+            {"label": "2-Year", "n_val": 840, "metrics": {"ic": 0.10}}]
+
+
+def test_significancia_ventana_4b():
+    s = timing_hourly.significancia_ventana({"best_window": "1-Year", "model_config": {"horizon": 35},
+                                             "all_windows": VENTANAS})
+    simple = pm.significancia_ic(0.676, 12)                       # n_eff = 420 / 35
+    assert s["ic"] == 0.676 and s["ic_n_eff"] == 12 and s["ic_p"] == pytest.approx(simple["p"])
+    assert s["ic_p_ajustado"] == pytest.approx(1 - (1 - simple["p"]) ** 4)    # Šidák con las 4 ventanas
+    assert simple["p"] < 0.05 < s["ic_p_ajustado"]
+    viejo = timing_hourly.significancia_ventana({"best_window": "1-Year", "best_score": 0.6})  # sin all_windows
+    assert all(np.isnan(v) for v in viejo.values())
+    sin_ic = timing_hourly.significancia_ventana({"best_window": "1-Year", "model_config": {"horizon": 35},
+                                                  "all_windows": [{"label": "1-Year", "n_val": 420, "metrics": {}}]})
+    assert np.isnan(sin_ic["ic_p_ajustado"])                       # no 1,0: sin IC no hay prueba
+
 
 class FakeCompare:
     SECTOR_TO_ETF = {"Technology": "XLK"}
@@ -155,7 +226,8 @@ class FakeCompare:
         self.llamadas.append("autotune")
         payload = {"ticker": und, "best_score": 0.6, "best_window": "1-Year",
                    "selected_at_utc": datetime.now(timezone.utc).isoformat(),
-                   "best_forecast": {"p10": -4.0, "p50": -1.5, "p90": 2.0}}
+                   "best_forecast": {"p10": -4.0, "p50": -1.5, "p90": 2.0},
+                   "model_config": {"horizon": 35}, "all_windows": VENTANAS}
         out_path.write_text(json.dumps(payload), encoding="utf-8")
         return {"payload": payload}
 
@@ -186,6 +258,7 @@ def test_4b_solo_eeuu_y_reusa_config_reciente(cfg, cache_4a, monkeypatch):
     assert not df.at["BAS", "aplica"] and "fuera de EE.UU." in df.at["BAS", "motivo"]
     assert comp.llamadas == ["autotune"] and df.at["AAPL", "fuente"] == "autotune"
     assert df.at["AAPL", "score_4b"] == 0.6 and df.at["AAPL", "p50"] == pytest.approx(-0.015)
+    assert df.at["AAPL", "ic"] == 0.676 and df.at["AAPL", "ic_n_eff"] == 12 and pd.isna(df.at["BAS", "ic_p"])
 
     df = timing_hourly.run(["AAPL"], cfg, sect).set_index("ticker")          # config de recién → predict
     assert pred.llamadas == ["predict"] and df.at["AAPL", "fuente"] == "reusado"

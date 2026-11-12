@@ -1,6 +1,7 @@
 """Carga y validación de la configuración del pipeline."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from dataclasses import dataclass
@@ -13,6 +14,10 @@ import yaml
 from core import schemas
 
 RAIZ = Path(__file__).resolve().parent.parent
+
+# Claves que no son decisiones (dato de mercado u operativas): `Config.hash_decisiones` las ignora.
+NO_DECISIONES = (("valuacion", "prima_pais"), ("rutas",), ("ingesta", "ttl_horas"), ("ingesta", "hilos"),
+                 ("pronostico", "procesos"), ("riesgo", "rscript"), ("frecuencia",))
 
 
 @dataclass(frozen=True)
@@ -39,12 +44,36 @@ class Config:
     @property
     def hash(self) -> str:
         """SHA-256 (12 caracteres) de la config y el universo, para run.json."""
-        blob = json.dumps(self.raw, sort_keys=True, default=str) + self.universo.to_csv(index=False)
-        return hashlib.sha256(blob.encode()).hexdigest()[:12]
+        return _hash(self.raw, self.universo)
+
+    @property
+    def hash_decisiones(self) -> str:
+        """Hash de las decisiones: cuenta pruebas distintas (N de Harvey & Liu) entre corridas.
+
+        Criterio: cuenta como decisión todo lo que se podría ajustar mirando resultados. Se excluyen
+        (`NO_DECISIONES`) el bloque entero `valuacion.prima_pais` (dato de mercado, también `rava` y
+        `vence_dias`; la prima AR entra en `raw` antes de la etapa 0, así que con `hash` cada semana sería
+        una config nueva) y las claves operativas `rutas`, `ingesta.ttl_horas`, `ingesta.hilos`,
+        `pronostico.procesos`, `riesgo.rscript` y `frecuencia`. El universo sigue contando.
+        """
+        raw = copy.deepcopy(self.raw)
+        for *padre, hoja in NO_DECISIONES:
+            d = raw
+            for k in padre:
+                d = d.get(k) if isinstance(d, dict) else None
+            if isinstance(d, dict):
+                d.pop(hoja, None)
+        return _hash(raw, self.universo)
 
     def underlying(self, ticker: str) -> str:
         """Ticker de Yahoo del subyacente de un CEDEAR (o de la acción local)."""
         return self.universo.set_index("cedear").at[ticker, "underlying"]
+
+
+def _hash(raw: dict[str, Any], universo: pd.DataFrame) -> str:
+    """SHA-256 (12 caracteres) de una config y un universo."""
+    blob = json.dumps(raw, sort_keys=True, default=str) + universo.to_csv(index=False)
+    return hashlib.sha256(blob.encode()).hexdigest()[:12]
 
 
 def validar(raw: dict[str, Any]) -> None:
