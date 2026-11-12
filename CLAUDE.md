@@ -14,6 +14,18 @@
 
 ## 0. Próxima sesión: dónde quedamos (2026-11-11, corrida semanal)
 
+**2026-11-11 — pruebas múltiples (Harvey & Liu 2015), rama `pruebas-multiples` (sin push ni merge a main):**
+pasos 1-6 cerrados, tests 150 passed. `core/pruebas_multiples.py` (del usuario); `Config.hash_decisiones` cuenta N
+(sin `prima_pais` ni claves operativas); 4a: columnas `ic_n_eff/ic_t/ic_p/ic_p_ajustado/ic_significativo` y **opción B
+elegida**: `conf = 0` si el IC < IC crítico al 5% de una prueba simple según n_eff (`pronostico.ic_min_alfa`, antes
+`ic_min: 0.10`); sobre el 11/11 sólo MBG, SUZB3 y CAAP tienen señal (CAAP justo: 0,320 vs 0,317). 4b: IC/n_eff/p de la
+ventana elegida con Šidák por 4 ventanas (informativo). Etapa 6: `risk.json → significancia` y `runs/pruebas.csv`
+(fuente de N; lo crea la próxima etapa 6 real, todavía no existe). Reporte: p ajust./Signif. en 4a y párrafo
+"¿Es suerte?" en riesgo. README: sección "¿Es suerte?" + limitación. Diagnóstico del 11/11 reproducido (Sharpe 0,41,
+t 0,72, p 0,47); el umbral a 3 años da 21%/año (el diagnóstico decía ~23%). **Pendiente:** revisión del usuario y
+merge a main; vendor/forecast_daily rama local `wf-ic-por-fold` (05bcd04: `wf_ic_folds`, `wf_n_test_folds`), sin
+push ni PR hasta que el usuario la revise.
+
 **2026-11-11 — corrida semanal completa** (`runs/2026-11-11/`, 16:18 → 18:34, 2 h 16 min, rc=0, lanzada por
 `corrida_semanal.bat`). Prima AR 0,0853 (EMBI 10/11, commit 81d363a). PR #3 mergeado ese día (16:16) → vendor/valuation
 `pipeline-api` c80d49a → monorepo 0f95298 (merge `ddm-recurrente`); la corrida ya lo usa. Referencia: `runs/2026-10-09/`
@@ -177,6 +189,8 @@ tests/                 conftest (FakeYF, red bloqueada), test_core, test_pipelin
 - `runs/<fecha>/`: `run.json`, `prices_usd.parquet` (fecha × símbolo BYMA, USD, incluye `MERVAL`),
   `ccl.parquet`, `heat_scores.parquet`, `valuation.parquet`.
 - `run.json`: fecha, config, config_hash, hash_decisiones (corridas viejas: calcularlo desde `config`), commits de submodules, `excluidos {ticker: {etapa, motivo}}`.
+- `runs/pruebas.csv` (etapa 6, `pipeline.registrar_prueba`): una fila por carpeta (idempotente), relleno inicial con
+  las corridas existentes; N = `hash_decisiones` distintos. Es el de la carpeta que contiene la corrida (copia fuera de runs/ → su propio registro).
   **Cada etapa reemplaza sólo sus propias entradas** (`actualizar_run(run_dir, etapa=..., excluidos=...)`),
   y la etapa 2 lee sólo los excluidos de la etapa 1 → re-ejecución idempotente.
 
