@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from adapters import importar_vendor
+from adapters import forecast_daily, importar_vendor
 from tests.conftest import ohlcv_sintetico
 
 
@@ -23,7 +23,10 @@ def test_forecast_daily_entrena_guarda_y_reusa(tmp_path, monkeypatch):
     assert list(df.columns[:4]) == ["High", "Low", "Close", "Volume"] and df["EARN_flag"].sum() > 0
 
     meta = fd.train_and_forecast(df, "TEST", "Technology", "XLK", tmp_path)
-    assert meta["wf_metrics"]["wf_folds"] == 2 and meta["wf_metrics"]["wf_ic_mean"] is not None
+    wf = meta["wf_metrics"]
+    assert wf["wf_folds"] == 2 and wf["wf_ic_mean"] is not None
+    assert len(wf["wf_ic_folds"]) == 2 and np.mean(wf["wf_ic_folds"]) == pytest.approx(wf["wf_ic_mean"])
+    assert sum(wf["wf_n_test_folds"]) == forecast_daily.secuencias_test_wf(meta["n_rows"])   # la réplica coincide
     assert len(meta["scaler"]["data_min"]) == meta["n_features"]
     assert (tmp_path / "TEST_lstm_e1.pt").exists() and (tmp_path / "TEST_model_metadata.json").exists()
 

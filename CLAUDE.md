@@ -14,7 +14,7 @@
 
 ## 0. Próxima sesión: dónde quedamos (2026-11-11, corrida semanal)
 
-**2026-11-11 — pruebas múltiples (Harvey & Liu 2015), rama `pruebas-multiples` (sin push ni merge a main):**
+**2026-11-11 — pruebas múltiples (Harvey & Liu 2015), PR #1 del monorepo mergeado (42f4d44):**
 pasos 1-6 cerrados, tests 150 passed. `core/pruebas_multiples.py` (del usuario); `Config.hash_decisiones` cuenta N
 (sin `prima_pais` ni claves operativas); 4a: columnas `ic_n_eff/ic_t/ic_p/ic_p_ajustado/ic_significativo` y **opción B
 elegida**: `conf = 0` si el IC < IC crítico al 5% de una prueba simple según n_eff (`pronostico.ic_min_alfa`, antes
@@ -22,9 +22,10 @@ elegida**: `conf = 0` si el IC < IC crítico al 5% de una prueba simple según n
 ventana elegida con Šidák por 4 ventanas (informativo). Etapa 6: `risk.json → significancia` y `runs/pruebas.csv`
 (fuente de N; lo crea la próxima etapa 6 real, todavía no existe). Reporte: p ajust./Signif. en 4a y párrafo
 "¿Es suerte?" en riesgo. README: sección "¿Es suerte?" + limitación. Diagnóstico del 11/11 reproducido (Sharpe 0,41,
-t 0,72, p 0,47); el umbral a 3 años da 21%/año (el diagnóstico decía ~23%). **Pendiente:** revisión del usuario y
-merge a main; vendor/forecast_daily rama local `wf-ic-por-fold` (05bcd04: `wf_ic_folds`, `wf_n_test_folds`), sin
-push ni PR hasta que el usuario la revise.
+t 0,72, p 0,47); el umbral a 3 años da 21%/año (el diagnóstico decía ~23%). vendor/forecast_daily: PR #1
+(`wf_ic_folds`, `wf_n_test_folds` en `wf_metrics`, sólo metadata) mergeado a `pipeline-api` 02118b4; puntero
+actualizado; los modelos los van a tener a medida que se reentrenen (4a sigue usando `secuencias_test_wf`, que el
+test de humo verifica contra el vendor real). **Siguiente:** primera corrida semanal con la regla B (crea `runs/pruebas.csv`).
 
 **2026-11-11 — corrida semanal completa** (`runs/2026-11-11/`, 16:18 → 18:34, 2 h 16 min, rc=0, lanzada por
 `corrida_semanal.bat`). Prima AR 0,0853 (EMBI 10/11, commit 81d363a). PR #3 mergeado ese día (16:16) → vendor/valuation
@@ -145,7 +146,7 @@ pasan la valuación **ABBV, BP, CRM, CVX, TTE** (VIST salió del top 20 de heat)
 |---|---|---|---|
 | heat | ZANTERAs/cedear-portfolio-ai | e8c6ed3 | stdout rewrap movido a `main()` |
 | valuation | ZANTERAs/cedear-fundamental-analysis | 05a8e0d | `valuate()` y `auto_wacc()` expuestas |
-| forecast_daily | ZANTERAs/daily-return-forecaster | c72303c | ninguno todavía |
+| forecast_daily | ZANTERAs/daily-return-forecaster | 02118b4 | funciones puras (60baffa); IC y secuencias de test por fold en `wf_metrics` (PR #1) |
 | timing_hourly | ZANTERAs/hourly-tendency-autotune | 42077d1 | ninguno todavía |
 | risk_r | ZANTERAs/portfolio-panel-lider-r | 28f6e2b | ninguno todavía |
 
